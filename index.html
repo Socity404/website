@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="سامانه اطلاع‌رسانی دانشگاه: جزوه ها، ساعت کلاس ها و کلاس های جبرانی"
+    />
+    <title>سامانه اطلاع‌رسانی و جزوات دانشگاه</title>
+    <link rel="stylesheet" href="./assets/styles.css" />
+    <script defer src="./assets/config.js"></script>
+    <script defer src="./assets/jalali.js"></script>
+    <script defer src="./assets/app.js"></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+              <path d="M6 12v5c3 3 9 3 12 0v-5" />
+            </svg>
+          </div>
+          <div>
+            <h1 id="site-title" class="brand-title">سامانه اطلاع‌رسانی و جزوات دانشگاه</h1>
+            <p id="site-subtitle" class="brand-subtitle">
+              دسترسی سریع به جزوه‌ها، ساعت کلاس‌ها و کلاس‌های جبرانی
+            </p>
+          </div>
+        </div>
+
+        <div class="header-meta">
+          <span id="semester-badge" class="pill pill-primary hidden"></span>
+          <span id="today-badge" class="pill"></span>
+          <a
+            id="telegram-channel-link"
+            class="pill hidden"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+          ></a>
+          <button id="refresh-btn" class="icon-btn" type="button" title="بروزرسانی اطلاعات">
+            🔄 بروزرسانی
+          </button>
+          <button id="theme-toggle" class="icon-btn" type="button">🌙 تیره</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container main-content">
+      <nav class="tabs-nav" role="tablist" aria-label="بخش‌های سامانه">
+        <button
+          id="tab-notes"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          data-tab="notes"
+          aria-selected="true"
+          aria-controls="cards-container"
+        >
+          <span>📚 جزوه ها</span>
+          <span id="count-notes" class="tab-count">۰</span>
+        </button>
+
+        <button
+          id="tab-classes"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          data-tab="classes"
+          aria-selected="false"
+          aria-controls="cards-container"
+        >
+          <span>🗓 ساعت کلاس ها</span>
+          <span id="count-classes" class="tab-count">۰</span>
+        </button>
+
+        <button
+          id="tab-makeups"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          data-tab="makeups"
+          aria-selected="false"
+          aria-controls="cards-container"
+        >
+          <span>🔄 کلاس های جبرانی</span>
+          <span id="count-makeups" class="tab-count">۰</span>
+        </button>
+      </nav>
+
+      <section class="toolbar" aria-label="جستجو و فیلتر">
+        <div class="toolbar-top">
+          <div class="search-wrap">
+            <span class="search-icon" aria-hidden="true">🔍</span>
+            <input
+              id="search-input"
+              class="search-input"
+              type="search"
+              placeholder="جستجو بر اساس نام درس، عنوان، استاد، مکان یا تاریخ..."
+              aria-label="جستجو"
+            />
+          </div>
+
+          <label id="upcoming-filter-wrap" class="toggle-upcoming hidden">
+            <input id="upcoming-only" type="checkbox" />
+            <span>فقط کلاس‌های پیش‌رو</span>
+          </label>
+        </div>
+
+        <div id="course-filters" class="course-filters" aria-label="فیلتر بر اساس درس"></div>
+      </section>
+
+      <div id="error-banner" class="error-banner hidden" role="alert"></div>
+
+      <section id="cards-container" role="tabpanel" aria-live="polite"></section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span id="last-updated">آخرین بروزرسانی: در حال دریافت...</span>
+        <span>میزبانی شده بر روی GitHub Pages</span>
+      </div>
+    </footer>
+  </body>
+</html>

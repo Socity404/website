@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "university-portal-bot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-14",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "kv_namespaces": [
+    {
+      "binding": "BOT_STATE_KV",
+      "id": "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+    }
+  ],
+  "vars": {
+    "GITHUB_OWNER": "REPLACE_WITH_GITHUB_USERNAME",
+    "GITHUB_REPO": "REPLACE_WITH_GITHUB_REPO_NAME",
+    "GITHUB_BRANCH": "main"
+  }
+  // Secrets to configure with `npx wrangler secret put <NAME>`:
+  // - TELEGRAM_BOT_TOKEN
+  // - TELEGRAM_WEBHOOK_SECRET
+  // - ADMIN_USER_IDS  (comma-separated numeric Telegram user IDs, e.g. "123456789")
+  // - GITHUB_TOKEN    (GitHub Fine-grained PAT with Contents: Read and write on this repo)
+}
