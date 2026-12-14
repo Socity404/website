@@ -1,6 +1,17 @@
 {
-  "updatedAt": "2026-12-14T21:00:59.509Z",
+  "updatedAt": "2026-12-14T21:02:58.392Z",
   "notes": [
+    {
+      "id": "n_d457cc6773f5",
+      "course": "زبان",
+      "title": "reading skills 1",
+      "url": "./uploads/1797282171774-EnglishSkillsRealReading1.pdf",
+      "kind": "file",
+      "filePath": "uploads/1797282171774-EnglishSkillsRealReading1.pdf",
+      "fileName": "EnglishSkillsRealReading1.pdf",
+      "fileSize": 10672860,
+      "createdAt": "2026-12-14T21:02:58.162Z"
+    },
     {
       "id": "n_596027db406f",
       "course": "ریاضی عمومی",
