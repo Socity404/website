@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-14T16:09:42.747Z",
+  "updatedAt": "2026-12-14T16:11:20.986Z",
   "notes": [
     {
       "id": "n_7b2ac1351a25",
@@ -28,6 +28,18 @@
       "location": "سایت وادانا",
       "instructor": "علی اسکندری",
       "createdAt": "2026-12-14T16:09:42.500Z"
+    },
+    {
+      "id": "c_ea650eea62ce",
+      "course": "فارسی",
+      "title": "جبرانی چهارشنبه",
+      "date": "1405/09/25",
+      "weekday": "چهارشنبه",
+      "startTime": "06:00",
+      "endTime": "10:00",
+      "location": "سایت وادانا",
+      "instructor": "علی اسکندری",
+      "createdAt": "2026-12-14T16:11:20.700Z"
     }
   ],
   "makeups": [
