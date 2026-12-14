@@ -18,17 +18,21 @@
   "kv_namespaces": [
     {
       "binding": "BOT_STATE_KV",
-      "id": "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+      "id": "278a536ab305476eb163e6035fe27d42"
     }
   ],
   "vars": {
-    "GITHUB_OWNER": "REPLACE_WITH_GITHUB_USERNAME",
-    "GITHUB_REPO": "REPLACE_WITH_GITHUB_REPO_NAME",
+    "GITHUB_OWNER": "Socity404",
+    "GITHUB_REPO": "website",
     "GITHUB_BRANCH": "main"
+  },
+  "secrets": {
+    "required": [
+      "TELEGRAM_BOT_TOKEN",
+      "TELEGRAM_WEBHOOK_SECRET",
+      "ADMIN_USER_IDS",
+      "GITHUB_TOKEN"
+    ]
   }
-  // Secrets to configure with `npx wrangler secret put <NAME>`:
-  // - TELEGRAM_BOT_TOKEN
-  // - TELEGRAM_WEBHOOK_SECRET
-  // - ADMIN_USER_IDS  (comma-separated numeric Telegram user IDs, e.g. "123456789")
-  // - GITHUB_TOKEN    (GitHub Fine-grained PAT with Contents: Read and write on this repo)
+  // Secrets configured via Cloudflare / `npx wrangler secret put <NAME>`
 }

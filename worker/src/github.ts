@@ -1,5 +1,9 @@
 import { Buffer } from "node:buffer";
-import { compareItemsByDateAsc, compareNotesByDateDesc } from "./jalali";
+import {
+  compareItemsByDateAsc,
+  compareNotesByDateDesc,
+  compareWeeklyClasses
+} from "./jalali";
 import type { SiteData } from "./types";
 
 const GITHUB_API_BASE = "https://api.github.com";
@@ -92,7 +96,7 @@ export async function updateSiteData(
 
     data.updatedAt = new Date().toISOString();
     data.notes.sort(compareNotesByDateDesc);
-    data.classes.sort(compareItemsByDateAsc);
+    data.classes.sort(compareWeeklyClasses);
     data.makeups.sort(compareItemsByDateAsc);
 
     const contentBase64 = Buffer.from(JSON.stringify(data, null, 2) + "\n", "utf8").toString(

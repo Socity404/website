@@ -4,8 +4,8 @@ export interface NoteItem {
   id: string;
   course: string;
   title: string;
-  date: string;
-  weekday: string;
+  date?: string;
+  weekday?: string;
   url: string;
   filePath?: string;
   fileName?: string;
@@ -19,7 +19,7 @@ export interface ClassItem {
   id: string;
   course: string;
   title: string;
-  date: string;
+  date?: string;
   weekday: string;
   startTime: string;
   endTime?: string;
@@ -29,7 +29,9 @@ export interface ClassItem {
   createdAt: string;
 }
 
-export type MakeupItem = ClassItem;
+export interface MakeupItem extends ClassItem {
+  date: string;
+}
 
 export interface SiteData {
   updatedAt: string;
@@ -43,6 +45,7 @@ export type FlowType = "note" | "class" | "makeup";
 export type WizardStep =
   | "course"
   | "title"
+  | "weekday"
   | "date"
   | "time"
   | "location"

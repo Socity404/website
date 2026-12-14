@@ -22,6 +22,15 @@ const WEEKDAYS_BY_JDN_MOD7 = [
   "شنبه",
   "یکشنبه"
 ];
+export const IRANIAN_WEEKDAYS = [
+  "شنبه",
+  "یکشنبه",
+  "دوشنبه",
+  "سه‌شنبه",
+  "چهارشنبه",
+  "پنجشنبه",
+  "جمعه"
+] as const;
 
 const BREAKS = [
   -61, 9, 38, 199, 426, 686, 756, 818, 1111, 1181, 1210, 1635, 2060, 2097,
@@ -176,6 +185,37 @@ export function parseJalaliDate(input: string): ParsedJalali | null {
   };
 }
 
+export function normalizeWeekday(input?: string): string {
+  if (!input) return "";
+  const cleaned = input
+    .trim()
+    .replace(/ي/g, "ی")
+    .replace(/ك/g, "ک")
+    .replace(/[\u200c\s]+/g, "");
+
+  const map: Record<string, string> = {
+    شنبه: "شنبه",
+    یکشنبه: "یکشنبه",
+    دوشنبه: "دوشنبه",
+    سه‌شنبه: "سه‌شنبه",
+    سهشنبه: "سه‌شنبه",
+    چهارشنبه: "چهارشنبه",
+    پنجشنبه: "پنجشنبه",
+    جمعه: "جمعه"
+  };
+
+  if (map[cleaned]) return map[cleaned];
+
+  const parsedDate = parseJalaliDate(input);
+  return parsedDate ? parsedDate.weekday : "";
+}
+
+export function getWeekdayOrder(weekday?: string): number {
+  const norm = normalizeWeekday(weekday);
+  const idx = IRANIAN_WEEKDAYS.indexOf(norm as (typeof IRANIAN_WEEKDAYS)[number]);
+  return idx === -1 ? 99 : idx;
+}
+
 export function getOffsetTehranJalali(daysOffset = 0): ParsedJalali {
   const now = new Date();
   const dtf = new Intl.DateTimeFormat("en-CA", {
@@ -240,12 +280,29 @@ export function timeToMinutes(timeStr?: string): number {
   return Number(match[1]) * 60 + Number(match[2]);
 }
 
-export function compareItemsByDateAsc(
-  a: { date: string; startTime?: string; course?: string },
-  b: { date: string; startTime?: string; course?: string }
+export function compareWeeklyClasses(
+  a: { weekday?: string; date?: string; startTime?: string; course?: string },
+  b: { weekday?: string; date?: string; startTime?: string; course?: string }
 ): number {
-  const pa = parseJalaliDate(a.date);
-  const pb = parseJalaliDate(b.date);
+  const wa = normalizeWeekday(a.weekday) || (a.date ? parseJalaliDate(a.date)?.weekday || "" : "");
+  const wb = normalizeWeekday(b.weekday) || (b.date ? parseJalaliDate(b.date)?.weekday || "" : "");
+  const oa = getWeekdayOrder(wa);
+  const ob = getWeekdayOrder(wb);
+  if (oa !== ob) return oa - ob;
+
+  const ta = timeToMinutes(a.startTime);
+  const tb = timeToMinutes(b.startTime);
+  if (ta !== tb) return ta - tb;
+
+  return String(a.course || "").localeCompare(String(b.course || ""), "fa");
+}
+
+export function compareItemsByDateAsc(
+  a: { date?: string; startTime?: string; course?: string },
+  b: { date?: string; startTime?: string; course?: string }
+): number {
+  const pa = a.date ? parseJalaliDate(a.date) : null;
+  const pb = b.date ? parseJalaliDate(b.date) : null;
   const da = pa ? pa.jdn : Number.MAX_SAFE_INTEGER;
   const db = pb ? pb.jdn : Number.MAX_SAFE_INTEGER;
   if (da !== db) return da - db;
@@ -258,16 +315,18 @@ export function compareItemsByDateAsc(
 }
 
 export function compareNotesByDateDesc(
-  a: { date: string; createdAt?: string },
-  b: { date: string; createdAt?: string }
+  a: { date?: string; createdAt?: string; title?: string },
+  b: { date?: string; createdAt?: string; title?: string }
 ): number {
-  const pa = parseJalaliDate(a.date);
-  const pb = parseJalaliDate(b.date);
+  const ca = Date.parse(a.createdAt || "") || 0;
+  const cb = Date.parse(b.createdAt || "") || 0;
+  if (ca !== cb) return cb - ca;
+
+  const pa = a.date ? parseJalaliDate(a.date) : null;
+  const pb = b.date ? parseJalaliDate(b.date) : null;
   const da = pa ? pa.jdn : 0;
   const db = pb ? pb.jdn : 0;
   if (da !== db) return db - da;
 
-  const ca = Date.parse(a.createdAt || "") || 0;
-  const cb = Date.parse(b.createdAt || "") || 0;
-  return cb - ca;
+  return String(a.title || "").localeCompare(String(b.title || ""), "fa");
 }

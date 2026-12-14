@@ -5,7 +5,9 @@ import {
   uploadBinaryFileToRepo
 } from "./github";
 import {
+  IRANIAN_WEEKDAYS,
   getOffsetTehranJalali,
+  normalizeWeekday,
   parseJalaliDate,
   parseTimeRange,
   toPersianDigits
@@ -22,6 +24,7 @@ import type {
   FlowType,
   InlineKeyboardButton,
   InlineKeyboardMarkup,
+  MakeupItem,
   NoteItem,
   SiteData,
   TabKey,
@@ -30,7 +33,7 @@ import type {
   WizardState
 } from "./types";
 
-const MAX_UPLOAD_BYTES = 19 * 1024 * 1024; // Safe margin below Telegram's 20 MB bot getFile limit
+const MAX_UPLOAD_BYTES = 19 * 1024 * 1024;
 const STATE_TTL_SECONDS = 3600;
 const DELETE_PAGE_SIZE = 6;
 
@@ -62,7 +65,7 @@ function mainMenuMarkup(): InlineKeyboardMarkup {
     inline_keyboard: [
       [
         { text: "➕ افزودن جزوه", callback_data: "add:note" },
-        { text: "➕ افزودن کلاس", callback_data: "add:class" }
+        { text: "➕ افزودن کلاس هفتگی", callback_data: "add:class" }
       ],
       [
         { text: "➕ افزودن جبرانی", callback_data: "add:makeup" },
@@ -131,7 +134,7 @@ function collectSuggestions(data: SiteData, field: "course" | "instructor"): str
   for (const item of all) {
     const val = (item as unknown as Record<string, string | undefined>)[field]?.trim();
     if (val) seen.add(val);
-    if (seen.size >= 6) break;
+    if (seen.size >= 8) break;
   }
   return Array.from(seen);
 }
@@ -142,14 +145,14 @@ function formatHelpText(): string {
     "",
     "می‌توانید از دکمه‌های منوی اصلی برای افزودن یا حذف مرحله‌به‌مرحله استفاده کنید، یا از دستورات سریع زیر:",
     "",
-    "1️⃣ افزودن کلاس:",
-    "/add_class نام درس | عنوان | 1405/09/25 | 10:00-12:00 | مکان | استاد | توضیحات",
+    "1️⃣ افزودن کلاس هفتگی:",
+    "/add_class نام درس | عنوان | شنبه | 10:00-12:00 | مکان | استاد | توضیحات",
     "",
-    "2️⃣ افزودن کلاس جبرانی:",
+    "2️⃣ افزودن کلاس جبرانی (تاریخ‌دار):",
     "/add_makeup نام درس | عنوان | 1405/09/26 | 14:00-16:00 | مکان | استاد | توضیحات",
     "",
-    "3️⃣ افزودن جزوه با لینک:",
-    "/add_note نام درس | عنوان | 1405/09/24 | https://example.com/file.pdf | توضیحات",
+    "3️⃣ افزودن جزوه با لینک (در پوشه درس):",
+    "/add_note نام درس | عنوان جزوه | https://example.com/file.pdf | توضیحات",
     "(برای آپلود مستقیم فایل تا ۱۹ مگابایت از دکمه «➕ افزودن جزوه» استفاده کنید)",
     "",
     "4️⃣ دستورات دیگر:",
@@ -162,30 +165,33 @@ function formatHelpText(): string {
 function formatSummaryList(data: SiteData): string {
   const lines: string[] = [];
 
-  lines.push(`📚 جزوه‌ها (${toPersianDigits(data.notes.length)}):`);
+  lines.push(`📁 جزوه‌ها (${toPersianDigits(data.notes.length)}):`);
   if (data.notes.length === 0) {
     lines.push("  — موردی ثبت نشده");
   } else {
     for (const n of data.notes.slice(0, 10)) {
-      lines.push(
-        `  • [${n.course}] ${n.title} — ${n.weekday} ${toPersianDigits(n.date)} (${n.id})`
-      );
+      lines.push(`  • [پوشه: ${n.course}] ${n.title} (${n.id})`);
     }
-    if (data.notes.length > 10) lines.push(`  ... و ${toPersianDigits(data.notes.length - 10)} مورد دیگر`);
+    if (data.notes.length > 10) {
+      lines.push(`  ... و ${toPersianDigits(data.notes.length - 10)} مورد دیگر`);
+    }
   }
 
   lines.push("");
-  lines.push(`🗓 ساعت کلاس‌ها (${toPersianDigits(data.classes.length)}):`);
+  lines.push(`🗓 ساعت کلاس‌های هفتگی (${toPersianDigits(data.classes.length)}):`);
   if (data.classes.length === 0) {
     lines.push("  — موردی ثبت نشده");
   } else {
     for (const c of data.classes.slice(0, 10)) {
       const time = c.endTime ? `${c.startTime}-${c.endTime}` : c.startTime;
+      const day = normalizeWeekday(c.weekday) || (c.date ? parseJalaliDate(c.date)?.weekday || "" : "");
       lines.push(
-        `  • [${c.course}] ${c.title} — ${c.weekday} ${toPersianDigits(c.date)} (${toPersianDigits(time)}) (${c.id})`
+        `  • [${c.course}] ${c.title} — هر ${day} (${toPersianDigits(time)}) (${c.id})`
       );
     }
-    if (data.classes.length > 10) lines.push(`  ... و ${toPersianDigits(data.classes.length - 10)} مورد دیگر`);
+    if (data.classes.length > 10) {
+      lines.push(`  ... و ${toPersianDigits(data.classes.length - 10)} مورد دیگر`);
+    }
   }
 
   lines.push("");
@@ -199,15 +205,29 @@ function formatSummaryList(data: SiteData): string {
         `  • [${m.course}] ${m.title} — ${m.weekday} ${toPersianDigits(m.date)} (${toPersianDigits(time)}) (${m.id})`
       );
     }
-    if (data.makeups.length > 10) lines.push(`  ... و ${toPersianDigits(data.makeups.length - 10)} مورد دیگر`);
+    if (data.makeups.length > 10) {
+      lines.push(`  ... و ${toPersianDigits(data.makeups.length - 10)} مورد دیگر`);
+    }
   }
 
   return lines.join("\n");
 }
 
-function buildDateMarkup(flow: FlowType): InlineKeyboardMarkup {
-  const offsets = flow === "note" ? [0, -1, 1] : [0, 1, 2];
-  const labels = flow === "note" ? ["امروز", "دیروز", "فردا"] : ["امروز", "فردا", "پس‌فردا"];
+function buildWeekdayMarkup(): InlineKeyboardMarkup {
+  const rows = chunkButtons(
+    IRANIAN_WEEKDAYS.map((day, idx) => ({
+      text: `📅 ${day}`,
+      callback_data: `wday:${idx}`
+    })),
+    2
+  );
+  rows.push([{ text: "❌ انصراف", callback_data: "cancel" }]);
+  return { inline_keyboard: rows };
+}
+
+function buildDateMarkup(): InlineKeyboardMarkup {
+  const offsets = [0, 1, 2];
+  const labels = ["امروز", "فردا", "پس‌فردا"];
 
   const rows: InlineKeyboardButton[][] = offsets.map((offset, idx) => {
     const j = getOffsetTehranJalali(offset);
@@ -249,15 +269,17 @@ async function promptForStep(
         state.flow === "note"
           ? "افزودن جزوه"
           : state.flow === "class"
-            ? "افزودن ساعت کلاس"
+            ? "افزودن کلاس هفتگی"
             : "افزودن کلاس جبرانی";
+      const fieldHint =
+        state.flow === "note"
+          ? "نام درس (پوشه جزوه) را وارد کنید (مثلاً: ساختمان داده):"
+          : "نام درس را وارد کنید (مثلاً: ساختمان داده):";
       const hint = suggestions.length > 0 ? "\nیا یکی از درس‌های قبلی را انتخاب کنید:" : "";
-      await sendMessage(
-        token,
-        chatId,
-        `📝 ${flowTitle}\n\nمرحله ۱: نام درس را وارد کنید (مثلاً: ساختمان داده):${hint}`,
-        { inline_keyboard: rows }
-      );
+
+      await sendMessage(token, chatId, `📝 ${flowTitle}\n\nمرحله ۱: ${fieldHint}${hint}`, {
+        inline_keyboard: rows
+      });
       return;
     }
 
@@ -267,8 +289,19 @@ async function promptForStep(
       const prompt =
         state.flow === "note"
           ? "مرحله ۲: عنوان جزوه را وارد کنید (مثلاً: فصل سوم - درخت‌ها):"
-          : "مرحله ۲: عنوان جلسه را وارد کنید (مثلاً: جلسه هفتم) یا «رد شدن» را بزنید:";
+          : "مرحله ۲: عنوان کلاس را وارد کنید (مثلاً: جلسه تئوری / حل تمرین) یا «رد شدن» را بزنید:";
       await sendMessage(token, chatId, prompt, cancelMarkup(canSkip));
+      return;
+    }
+
+    case "weekday": {
+      await saveState(env, userId, state);
+      await sendMessage(
+        token,
+        chatId,
+        "مرحله ۳: روز هفته برگزاری کلاس هفتگی را انتخاب کنید (یا نام روز را تایپ کنید):",
+        buildWeekdayMarkup()
+      );
       return;
     }
 
@@ -277,8 +310,8 @@ async function promptForStep(
       await sendMessage(
         token,
         chatId,
-        "مرحله ۳: تاریخ شمسی را با فرمت YYYY/MM/DD وارد کنید (مثلاً: 1405/09/25)\nیا از گزینه‌های زیر انتخاب کنید (روز هفته خودکار محاسبه می‌شود):",
-        buildDateMarkup(state.flow)
+        "مرحله ۳: تاریخ شمسی کلاس جبرانی را با فرمت YYYY/MM/DD وارد کنید (مثلاً: 1405/09/26)\nیا از گزینه‌های زیر انتخاب کنید (روز هفته خودکار محاسبه می‌شود):",
+        buildDateMarkup()
       );
       return;
     }
@@ -331,10 +364,11 @@ async function promptForStep(
 
     case "description": {
       await saveState(env, userId, state);
+      const stepLabel = state.flow === "note" ? "مرحله ۳" : "مرحله ۷";
       await sendMessage(
         token,
         chatId,
-        "مرحله آخر متن: توضیحات اختیاری را بنویسید یا «رد شدن» را بزنید:",
+        `${stepLabel}: توضیحات اختیاری را بنویسید یا «رد شدن» را بزنید:`,
         cancelMarkup(true)
       );
       return;
@@ -345,7 +379,7 @@ async function promptForStep(
       await sendMessage(
         token,
         chatId,
-        "مرحله آخر: فایل جزوه (PDF، عکس، زیپ و... تا ۱۹ مگابایت) را ارسال کنید\nیا لینک مستقیم جزوه (https://...) را بفرستید:",
+        "مرحله ۴ (آخر): فایل جزوه (PDF، عکس، زیپ و... تا ۱۹ مگابایت) را ارسال کنید\nیا لینک مستقیم جزوه (https://...) را بفرستید:",
         cancelMarkup(false)
       );
       return;
@@ -366,6 +400,47 @@ async function advanceAfterCourse(
   await promptForStep(env, chatId, userId, state);
 }
 
+async function advanceAfterTitle(
+  env: Env,
+  chatId: number,
+  userId: number,
+  state: WizardState,
+  title: string
+): Promise<void> {
+  state.draft.title = title;
+  if (state.flow === "note") {
+    state.step = "description";
+  } else if (state.flow === "class") {
+    state.step = "weekday";
+  } else {
+    state.step = "date";
+  }
+  await promptForStep(env, chatId, userId, state);
+}
+
+async function advanceAfterWeekday(
+  env: Env,
+  chatId: number,
+  userId: number,
+  state: WizardState,
+  rawWeekday: string
+): Promise<void> {
+  const weekday = normalizeWeekday(rawWeekday);
+  if (!weekday) {
+    await sendMessage(
+      env.TELEGRAM_BOT_TOKEN,
+      chatId,
+      "❌ روز هفته نامعتبر است. لطفاً یکی از روزهای هفته را از دکمه‌ها انتخاب کنید یا نام روز را تایپ کنید (مثلاً: سه‌شنبه):",
+      buildWeekdayMarkup()
+    );
+    return;
+  }
+
+  state.draft.weekday = weekday;
+  state.step = "time";
+  await promptForStep(env, chatId, userId, state);
+}
+
 async function advanceAfterDate(
   env: Env,
   chatId: number,
@@ -378,20 +453,15 @@ async function advanceAfterDate(
     await sendMessage(
       env.TELEGRAM_BOT_TOKEN,
       chatId,
-      "❌ تاریخ نامعتبر است. لطفاً تاریخ شمسی معتبر با فرمت YYYY/MM/DD وارد کنید (مثلاً 1405/09/25):",
-      buildDateMarkup(state.flow)
+      "❌ تاریخ نامعتبر است. لطفاً تاریخ شمسی معتبر با فرمت YYYY/MM/DD وارد کنید (مثلاً 1405/09/26):",
+      buildDateMarkup()
     );
     return;
   }
 
   state.draft.date = parsed.normalized;
   state.draft.weekday = parsed.weekday;
-
-  if (state.flow === "note") {
-    state.step = "description";
-  } else {
-    state.step = "time";
-  }
+  state.step = "time";
   await promptForStep(env, chatId, userId, state);
 }
 
@@ -402,13 +472,63 @@ async function finalizeScheduleItem(
   state: WizardState
 ): Promise<void> {
   const isMakeup = state.flow === "makeup";
-  const prefix = isMakeup ? "m" : "c";
-  const newItem: ClassItem = {
-    id: makeShortId(prefix),
+
+  if (isMakeup) {
+    const newItem: MakeupItem = {
+      id: makeShortId("m"),
+      course: state.draft.course || "عمومی",
+      title: state.draft.title || "کلاس جبرانی",
+      date: state.draft.date || getOffsetTehranJalali(0).normalized,
+      weekday: state.draft.weekday || getOffsetTehranJalali(0).weekday,
+      startTime: state.draft.startTime || "08:00",
+      ...(state.draft.endTime ? { endTime: state.draft.endTime } : {}),
+      ...(state.draft.location ? { location: state.draft.location } : {}),
+      ...(state.draft.instructor ? { instructor: state.draft.instructor } : {}),
+      ...(state.draft.description ? { description: state.draft.description } : {}),
+      createdAt: new Date().toISOString()
+    };
+
+    await updateSiteData(
+      env,
+      (data) => {
+        data.makeups.push(newItem);
+      },
+      `bot: add makeup ${newItem.course} (${newItem.date})`
+    );
+
+    await clearState(env, userId);
+
+    const timeDisplay = newItem.endTime
+      ? `${newItem.startTime} تا ${newItem.endTime}`
+      : newItem.startTime;
+
+    await sendMessage(
+      env.TELEGRAM_BOT_TOKEN,
+      chatId,
+      [
+        "✅ کلاس جبرانی با موفقیت ثبت شد!",
+        `📚 درس: ${newItem.course}`,
+        `📌 عنوان: ${newItem.title}`,
+        `📅 تاریخ: ${newItem.weekday} ${toPersianDigits(newItem.date)}`,
+        `⏰ ساعت: ${toPersianDigits(timeDisplay)}`,
+        newItem.location ? `📍 مکان: ${newItem.location}` : "",
+        newItem.instructor ? `👨‍🏫 استاد: ${newItem.instructor}` : "",
+        `🆔 شناسه: ${newItem.id}`,
+        "",
+        "⏳ تغییرات تا حدود ۳۰ تا ۶۰ ثانیه روی سایت گیت‌هاب پیجز منتشر می‌شود."
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      mainMenuMarkup()
+    );
+    return;
+  }
+
+  const newClass: ClassItem = {
+    id: makeShortId("c"),
     course: state.draft.course || "عمومی",
-    title: state.draft.title || (isMakeup ? "کلاس جبرانی" : "جلسه کلاس"),
-    date: state.draft.date || getOffsetTehranJalali(0).normalized,
-    weekday: state.draft.weekday || getOffsetTehranJalali(0).weekday,
+    title: state.draft.title || "کلاس هفتگی",
+    weekday: state.draft.weekday || "شنبه",
     startTime: state.draft.startTime || "08:00",
     ...(state.draft.endTime ? { endTime: state.draft.endTime } : {}),
     ...(state.draft.location ? { location: state.draft.location } : {}),
@@ -420,33 +540,29 @@ async function finalizeScheduleItem(
   await updateSiteData(
     env,
     (data) => {
-      if (isMakeup) {
-        data.makeups.push(newItem);
-      } else {
-        data.classes.push(newItem);
-      }
+      data.classes.push(newClass);
     },
-    `bot: add ${isMakeup ? "makeup" : "class"} ${newItem.course} (${newItem.date})`
+    `bot: add weekly class ${newClass.course} (${newClass.weekday})`
   );
 
   await clearState(env, userId);
 
-  const timeDisplay = newItem.endTime
-    ? `${newItem.startTime} تا ${newItem.endTime}`
-    : newItem.startTime;
+  const timeDisplay = newClass.endTime
+    ? `${newClass.startTime} تا ${newClass.endTime}`
+    : newClass.startTime;
 
   await sendMessage(
     env.TELEGRAM_BOT_TOKEN,
     chatId,
     [
-      `✅ ${isMakeup ? "کلاس جبرانی" : "ساعت کلاس"} با موفقیت ثبت شد!`,
-      `📚 درس: ${newItem.course}`,
-      `📌 عنوان: ${newItem.title}`,
-      `📅 تاریخ: ${newItem.weekday} ${toPersianDigits(newItem.date)}`,
+      "✅ کلاس هفتگی با موفقیت ثبت شد!",
+      `📚 درس: ${newClass.course}`,
+      `📌 عنوان: ${newClass.title}`,
+      `🔁 روز هفته: هر ${newClass.weekday}`,
       `⏰ ساعت: ${toPersianDigits(timeDisplay)}`,
-      newItem.location ? `📍 مکان: ${newItem.location}` : "",
-      newItem.instructor ? `👨‍🏫 استاد: ${newItem.instructor}` : "",
-      `🆔 شناسه: ${newItem.id}`,
+      newClass.location ? `📍 مکان: ${newClass.location}` : "",
+      newClass.instructor ? `👨‍🏫 استاد: ${newClass.instructor}` : "",
+      `🆔 شناسه: ${newClass.id}`,
       "",
       "⏳ تغییرات تا حدود ۳۰ تا ۶۰ ثانیه روی سایت گیت‌هاب پیجز منتشر می‌شود."
     ]
@@ -473,8 +589,6 @@ async function finalizeNoteItem(
     id: makeShortId("n"),
     course: state.draft.course || "عمومی",
     title: state.draft.title || "جزوه",
-    date: state.draft.date || getOffsetTehranJalali(0).normalized,
-    weekday: state.draft.weekday || getOffsetTehranJalali(0).weekday,
     url: attachment.url,
     kind: attachment.kind,
     ...(attachment.filePath ? { filePath: attachment.filePath } : {}),
@@ -498,10 +612,9 @@ async function finalizeNoteItem(
     env.TELEGRAM_BOT_TOKEN,
     chatId,
     [
-      "✅ جزوه با موفقیت ثبت شد!",
-      `📚 درس: ${newNote.course}`,
+      "✅ جزوه با موفقیت در پوشه درس ثبت شد!",
+      `📁 پوشه درس: ${newNote.course}`,
       `📌 عنوان: ${newNote.title}`,
-      `📅 تاریخ: ${newNote.weekday} ${toPersianDigits(newNote.date)}`,
       newNote.fileName ? `📎 فایل: ${newNote.fileName}` : `🔗 لینک: ${newNote.url}`,
       `🆔 شناسه: ${newNote.id}`,
       "",
@@ -648,9 +761,11 @@ async function handleWizardText(
       return;
     }
     case "title": {
-      state.draft.title = text;
-      state.step = "date";
-      await promptForStep(env, chatId, userId, state);
+      await advanceAfterTitle(env, chatId, userId, state, text);
+      return;
+    }
+    case "weekday": {
+      await advanceAfterWeekday(env, chatId, userId, state, text);
       return;
     }
     case "date": {
@@ -708,9 +823,13 @@ async function handleSkipStep(
 ): Promise<void> {
   switch (state.step) {
     case "title":
-      state.draft.title = state.flow === "makeup" ? "کلاس جبرانی" : "جلسه کلاس";
-      state.step = "date";
-      await promptForStep(env, chatId, userId, state);
+      await advanceAfterTitle(
+        env,
+        chatId,
+        userId,
+        state,
+        state.flow === "makeup" ? "کلاس جبرانی" : "کلاس هفتگی"
+      );
       return;
     case "location":
       state.step = "instructor";
@@ -752,7 +871,13 @@ async function deleteItemById(
         const idx = list.findIndex((item) => item.id === targetId);
         if (idx !== -1) {
           const item = list[idx];
-          removedTitle = `[${item.course}] ${item.title} (${item.date})`;
+          const extra =
+            tab === "notes"
+              ? ""
+              : tab === "classes"
+                ? ` (${item.weekday || ""})`
+                : ` (${item.date || ""})`;
+          removedTitle = `[${item.course}] ${item.title}${extra}`;
           if (tab === "notes") {
             removedFilePath = (item as NoteItem).filePath;
           }
@@ -788,7 +913,7 @@ async function renderDeleteCategoryMenu(
   const markup: InlineKeyboardMarkup = {
     inline_keyboard: [
       [
-        { text: "📚 جزوه‌ها", callback_data: "del_list:notes:0" },
+        { text: "📁 جزوه‌ها", callback_data: "del_list:notes:0" },
         { text: "🗓 ساعت کلاس‌ها", callback_data: "del_list:classes:0" }
       ],
       [{ text: "🔄 کلاس‌های جبرانی", callback_data: "del_list:makeups:0" }],
@@ -829,12 +954,20 @@ async function renderDeleteListPage(
   const safePage = Math.max(0, Math.min(page, totalPages - 1));
   const slice = items.slice(safePage * DELETE_PAGE_SIZE, (safePage + 1) * DELETE_PAGE_SIZE);
 
-  const rows: InlineKeyboardButton[][] = slice.map((item) => [
-    {
-      text: `🗑 ${item.course} — ${item.title} (${toPersianDigits(item.date)})`.slice(0, 60),
-      callback_data: `del_ask:${tab}:${item.id}`
-    }
-  ]);
+  const rows: InlineKeyboardButton[][] = slice.map((item) => {
+    const suffix =
+      tab === "notes"
+        ? ""
+        : tab === "classes"
+          ? ` (${item.weekday || ""})`
+          : ` (${toPersianDigits(item.date || "")})`;
+    return [
+      {
+        text: `🗑 ${item.course} — ${item.title}${suffix}`.slice(0, 60),
+        callback_data: `del_ask:${tab}:${item.id}`
+      }
+    ];
+  });
 
   const navRow: InlineKeyboardButton[] = [];
   if (safePage > 0) {
@@ -863,24 +996,27 @@ async function handleQuickCommand(
 ): Promise<boolean> {
   const token = env.TELEGRAM_BOT_TOKEN;
 
-  if (text.startsWith("/add_class") || text.startsWith("/add_makeup")) {
-    const isMakeup = text.startsWith("/add_makeup");
-    const payload = text.replace(/^\/add_(?:class|makeup)\s*/, "");
+  if (text.startsWith("/add_class")) {
+    const payload = text.replace(/^\/add_class\s*/, "");
     const parts = payload.split("|").map((s) => s.trim());
 
     if (parts.length < 4) {
       await sendMessage(
         token,
         chatId,
-        `❌ فرمت دستور ناقص است. نمونه:\n${isMakeup ? "/add_makeup" : "/add_class"} نام درس | عنوان | 1405/09/25 | 10:00-12:00 | مکان | استاد | توضیحات`
+        "❌ فرمت دستور ناقص است. نمونه:\n/add_class نام درس | عنوان | شنبه | 10:00-12:00 | مکان | استاد | توضیحات"
       );
       return true;
     }
 
-    const [course, title, rawDate, rawTime, location = "", instructor = "", description = ""] = parts;
-    const parsedDate = parseJalaliDate(rawDate);
-    if (!parsedDate) {
-      await sendMessage(token, chatId, "❌ تاریخ شمسی نامعتبر است (مثال: 1405/09/25).");
+    const [course, title, rawDay, rawTime, location = "", instructor = "", description = ""] = parts;
+    const weekday = normalizeWeekday(rawDay);
+    if (!weekday) {
+      await sendMessage(
+        token,
+        chatId,
+        "❌ روز هفته نامعتبر است (مثال: شنبه، یکشنبه، دوشنبه، سه‌شنبه، چهارشنبه، پنجشنبه، جمعه)."
+      );
       return true;
     }
     const parsedTime = parseTimeRange(rawTime);
@@ -890,9 +1026,64 @@ async function handleQuickCommand(
     }
 
     const item: ClassItem = {
-      id: makeShortId(isMakeup ? "m" : "c"),
+      id: makeShortId("c"),
       course: course || "عمومی",
-      title: title || (isMakeup ? "کلاس جبرانی" : "جلسه کلاس"),
+      title: title || "کلاس هفتگی",
+      weekday,
+      startTime: parsedTime.startTime,
+      ...(parsedTime.endTime ? { endTime: parsedTime.endTime } : {}),
+      ...(location ? { location } : {}),
+      ...(instructor ? { instructor } : {}),
+      ...(description ? { description } : {}),
+      createdAt: new Date().toISOString()
+    };
+
+    await updateSiteData(
+      env,
+      (data) => {
+        data.classes.push(item);
+      },
+      `bot: quick add weekly class ${item.course}`
+    );
+
+    await sendMessage(
+      token,
+      chatId,
+      `✅ کلاس هفتگی ثبت شد!\n[${item.course}] ${item.title} — هر ${item.weekday} (${item.id})`,
+      mainMenuMarkup()
+    );
+    return true;
+  }
+
+  if (text.startsWith("/add_makeup")) {
+    const payload = text.replace(/^\/add_makeup\s*/, "");
+    const parts = payload.split("|").map((s) => s.trim());
+
+    if (parts.length < 4) {
+      await sendMessage(
+        token,
+        chatId,
+        "❌ فرمت دستور ناقص است. نمونه:\n/add_makeup نام درس | عنوان | 1405/09/26 | 14:00-16:00 | مکان | استاد | توضیحات"
+      );
+      return true;
+    }
+
+    const [course, title, rawDate, rawTime, location = "", instructor = "", description = ""] = parts;
+    const parsedDate = parseJalaliDate(rawDate);
+    if (!parsedDate) {
+      await sendMessage(token, chatId, "❌ تاریخ شمسی نامعتبر است (مثال: 1405/09/26).");
+      return true;
+    }
+    const parsedTime = parseTimeRange(rawTime);
+    if (!parsedTime) {
+      await sendMessage(token, chatId, "❌ ساعت نامعتبر است (مثال: 14:00-16:00).");
+      return true;
+    }
+
+    const item: MakeupItem = {
+      id: makeShortId("m"),
+      course: course || "عمومی",
+      title: title || "کلاس جبرانی",
       date: parsedDate.normalized,
       weekday: parsedDate.weekday,
       startTime: parsedTime.startTime,
@@ -906,16 +1097,15 @@ async function handleQuickCommand(
     await updateSiteData(
       env,
       (data) => {
-        if (isMakeup) data.makeups.push(item);
-        else data.classes.push(item);
+        data.makeups.push(item);
       },
-      `bot: quick add ${isMakeup ? "makeup" : "class"} ${item.course}`
+      `bot: quick add makeup ${item.course}`
     );
 
     await sendMessage(
       token,
       chatId,
-      `✅ ثبت شد!\n[${item.course}] ${item.title} — ${item.weekday} ${toPersianDigits(item.date)} (${item.id})`,
+      `✅ کلاس جبرانی ثبت شد!\n[${item.course}] ${item.title} — ${item.weekday} ${toPersianDigits(item.date)} (${item.id})`,
       mainMenuMarkup()
     );
     return true;
@@ -924,21 +1114,26 @@ async function handleQuickCommand(
   if (text.startsWith("/add_note")) {
     const payload = text.replace(/^\/add_note\s*/, "");
     const parts = payload.split("|").map((s) => s.trim());
-    if (parts.length < 4) {
+    if (parts.length < 3) {
       await sendMessage(
         token,
         chatId,
-        "❌ فرمت دستور ناقص است. نمونه:\n/add_note نام درس | عنوان جزوه | 1405/09/24 | https://example.com/file.pdf | توضیحات"
+        "❌ فرمت دستور ناقص است. نمونه:\n/add_note نام درس | عنوان جزوه | https://example.com/file.pdf | توضیحات"
       );
       return true;
     }
 
-    const [course, title, rawDate, url, description = ""] = parts;
-    const parsedDate = parseJalaliDate(rawDate);
-    if (!parsedDate) {
-      await sendMessage(token, chatId, "❌ تاریخ شمسی نامعتبر است (مثال: 1405/09/24).");
-      return true;
+    let course = parts[0];
+    let title = parts[1];
+    let url = parts[2];
+    let description = parts[3] || "";
+
+    // Gracefully accept legacy 5-part format if parts[2] was a date
+    if (!isValidHttpUrl(url) && parts.length >= 4 && isValidHttpUrl(parts[3])) {
+      url = parts[3];
+      description = parts[4] || "";
     }
+
     if (!isValidHttpUrl(url)) {
       await sendMessage(token, chatId, "❌ لینک باید با http:// یا https:// شروع شود.");
       return true;
@@ -948,8 +1143,6 @@ async function handleQuickCommand(
       id: makeShortId("n"),
       course: course || "عمومی",
       title: title || "جزوه",
-      date: parsedDate.normalized,
-      weekday: parsedDate.weekday,
       url,
       kind: "link",
       ...(description ? { description } : {}),
@@ -967,7 +1160,7 @@ async function handleQuickCommand(
     await sendMessage(
       token,
       chatId,
-      `✅ جزوه ثبت شد!\n[${note.course}] ${note.title} — ${note.weekday} ${toPersianDigits(note.date)} (${note.id})`,
+      `✅ جزوه ثبت شد!\n[📁 ${note.course}] ${note.title} (${note.id})`,
       mainMenuMarkup()
     );
     return true;
@@ -1129,6 +1322,15 @@ async function handleCallbackQuery(env: Env, update: TelegramUpdate): Promise<vo
       state.step = "description";
       await promptForStep(env, chatId, userId, state);
     }
+    return;
+  }
+
+  if (data.startsWith("wday:")) {
+    if (state.step !== "weekday") return;
+    const idx = Number(data.slice(5));
+    const day = IRANIAN_WEEKDAYS[idx];
+    if (!day) return;
+    await advanceAfterWeekday(env, chatId, userId, state, day);
     return;
   }
 

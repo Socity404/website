@@ -1,5 +1,5 @@
 /**
- * Pure JavaScript Jalali (Shamsi) calendar, weekday derivation, and Persian digit utilities.
+ * Pure JavaScript Jalali (Shamsi) calendar, Iranian weekday, and sorting utilities.
  */
 (function (global) {
   "use strict";
@@ -13,6 +13,15 @@
     "جمعه",
     "شنبه",
     "یکشنبه"
+  ];
+  const IRANIAN_WEEKDAYS = [
+    "شنبه",
+    "یکشنبه",
+    "دوشنبه",
+    "سه‌شنبه",
+    "چهارشنبه",
+    "پنجشنبه",
+    "جمعه"
   ];
   const JALALI_MONTHS = [
     "فروردین",
@@ -201,6 +210,33 @@
     };
   }
 
+  function normalizeWeekday(raw) {
+    if (!raw || typeof raw !== "string") return "";
+    const cleaned = raw
+      .trim()
+      .replace(/ي/g, "ی")
+      .replace(/ك/g, "ک")
+      .replace(/[\u200c\s]+/g, "");
+
+    const map = {
+      شنبه: "شنبه",
+      یکشنبه: "یکشنبه",
+      دوشنبه: "دوشنبه",
+      سه‌شنبه: "سه‌شنبه",
+      سهشنبه: "سه‌شنبه",
+      چهارشنبه: "چهارشنبه",
+      پنجشنبه: "پنجشنبه",
+      جمعه: "جمعه"
+    };
+    return map[cleaned] || "";
+  }
+
+  function getWeekdayOrder(weekday) {
+    const norm = normalizeWeekday(weekday);
+    const idx = IRANIAN_WEEKDAYS.indexOf(norm);
+    return idx === -1 ? 99 : idx;
+  }
+
   function getWeekdayFromJalali(dateStr) {
     const parsed = parseJalaliDate(dateStr);
     return parsed ? parsed.weekday : "";
@@ -264,6 +300,20 @@
     return Number(match[1]) * 60 + Number(match[2]);
   }
 
+  function compareWeeklyClasses(a, b) {
+    const wa = normalizeWeekday(a?.weekday) || getWeekdayFromJalali(a?.date);
+    const wb = normalizeWeekday(b?.weekday) || getWeekdayFromJalali(b?.date);
+    const oa = getWeekdayOrder(wa);
+    const ob = getWeekdayOrder(wb);
+    if (oa !== ob) return oa - ob;
+
+    const ta = timeToMinutes(a?.startTime);
+    const tb = timeToMinutes(b?.startTime);
+    if (ta !== tb) return ta - tb;
+
+    return String(a?.course || "").localeCompare(String(b?.course || ""), "fa");
+  }
+
   function compareItemsByDateAsc(a, b) {
     const pa = parseJalaliDate(a?.date);
     const pb = parseJalaliDate(b?.date);
@@ -279,26 +329,32 @@
   }
 
   function compareNotesByDateDesc(a, b) {
+    const ca = Date.parse(a?.createdAt || "") || 0;
+    const cb = Date.parse(b?.createdAt || "") || 0;
+    if (ca !== cb) return cb - ca;
+
     const pa = parseJalaliDate(a?.date);
     const pb = parseJalaliDate(b?.date);
     const da = pa ? pa.jdn : 0;
     const db = pb ? pb.jdn : 0;
     if (da !== db) return db - da;
 
-    const ca = Date.parse(a?.createdAt || "") || 0;
-    const cb = Date.parse(b?.createdAt || "") || 0;
-    return cb - ca;
+    return String(a?.title || "").localeCompare(String(b?.title || ""), "fa");
   }
 
   global.JalaliUtils = {
+    IRANIAN_WEEKDAYS,
+    JALALI_MONTHS,
     toAsciiDigits,
     toPersianDigits,
     parseJalaliDate,
+    normalizeWeekday,
+    getWeekdayOrder,
     getWeekdayFromJalali,
     getTodayTehranJalali,
     formatIsoToTehranJalali,
+    compareWeeklyClasses,
     compareItemsByDateAsc,
-    compareNotesByDateDesc,
-    JALALI_MONTHS
+    compareNotesByDateDesc
   };
 })(window);

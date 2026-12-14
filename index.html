@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="rtl" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -24,7 +24,13 @@
             </svg>
           </div>
           <div>
-            <h1 id="site-title" class="brand-title">سامانه اطلاع‌رسانی و جزوات دانشگاه</h1>
+            <h1
+              id="site-title"
+              class="brand-title glitch-title"
+              data-text="سامانه اطلاع‌رسانی و جزوات دانشگاه"
+            >
+              سامانه اطلاع‌رسانی و جزوات دانشگاه
+            </h1>
             <p id="site-subtitle" class="brand-subtitle">
               دسترسی سریع به جزوه‌ها، ساعت کلاس‌ها و کلاس‌های جبرانی
             </p>
@@ -44,7 +50,7 @@
           <button id="refresh-btn" class="icon-btn" type="button" title="بروزرسانی اطلاعات">
             🔄 بروزرسانی
           </button>
-          <button id="theme-toggle" class="icon-btn" type="button">🌙 تیره</button>
+          <button id="theme-toggle" class="icon-btn" type="button">☀️ روشن</button>
         </div>
       </div>
     </header>
@@ -60,7 +66,7 @@
           aria-selected="true"
           aria-controls="cards-container"
         >
-          <span>📚 جزوه ها</span>
+          <span>📁 جزوه ها</span>
           <span id="count-notes" class="tab-count">۰</span>
         </button>
 
@@ -99,7 +105,7 @@
               id="search-input"
               class="search-input"
               type="search"
-              placeholder="جستجو بر اساس نام درس، عنوان، استاد، مکان یا تاریخ..."
+              placeholder="جستجو بر اساس نام درس، عنوان، استاد، مکان یا روز هفته..."
               aria-label="جستجو"
             />
           </div>
@@ -121,7 +127,7 @@
     <footer class="site-footer">
       <div class="container footer-inner">
         <span id="last-updated">آخرین بروزرسانی: در حال دریافت...</span>
-        <span>میزبانی شده بر روی GitHub Pages</span>
+        <span class="footer-tag">404Society // GitHub Pages</span>
       </div>
     </footer>
   </body>
