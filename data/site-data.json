@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-14T16:21:18.442Z",
+  "updatedAt": "2026-12-14T16:22:54.597Z",
   "notes": [
     {
       "id": "n_7b2ac1351a25",
@@ -29,18 +29,6 @@
       "location": "https://vadana48.ec.iau.ir/4051/course/view.php?id=3004",
       "instructor": "حبیب اله صابری نسب",
       "createdAt": "2026-12-14T13:05:09.869Z"
-    },
-    {
-      "id": "m_9e6f47748d15",
-      "course": "فارسی",
-      "title": "کلاس جبرانی",
-      "date": "1405/09/24",
-      "weekday": "سه‌شنبه",
-      "startTime": "06:00",
-      "endTime": "10:00",
-      "location": "وادانا",
-      "instructor": "علی اسکندری",
-      "createdAt": "2026-12-14T16:21:18.221Z"
     },
     {
       "id": "m_bdd4634557e9",
