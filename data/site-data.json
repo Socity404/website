@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-14T13:10:20.259Z",
+  "updatedAt": "2026-12-14T13:11:56.925Z",
   "notes": [],
   "classes": [],
   "makeups": [
@@ -38,6 +38,18 @@
       "location": "https://vadana48.ec.iau.ir/4051/course/view.php?id=3004",
       "instructor": "حبیب اله صابری نسب",
       "createdAt": "2026-12-14T13:10:20.048Z"
+    },
+    {
+      "id": "m_498af8a65c74",
+      "course": "دانش خانواده و جمعیت",
+      "title": "کلاس جبرانی",
+      "date": "1405/09/26",
+      "weekday": "پنجشنبه",
+      "startTime": "20:00",
+      "endTime": "21:00",
+      "location": "https://vadana48.ec.iau.ir/4051/course/view.php?id=3004",
+      "instructor": "حبیب اله صابری نسب",
+      "createdAt": "2026-12-14T13:11:56.718Z"
     }
   ]
 }
