@@ -56,6 +56,7 @@ export type WizardStep =
 export interface WizardState {
   flow: FlowType;
   step: WizardStep;
+  batchMode?: boolean;
   draft: {
     course?: string;
     title?: string;
@@ -68,6 +69,22 @@ export interface WizardState {
     description?: string;
   };
   suggestions?: string[];
+  updatedAt: number;
+}
+
+export interface PendingFileBlob {
+  path: string;
+  blobSha: string;
+}
+
+export type BatchEntry =
+  | { kind: "note"; item: NoteItem; blob?: PendingFileBlob }
+  | { kind: "class"; item: ClassItem }
+  | { kind: "makeup"; item: MakeupItem };
+
+export interface BatchSession {
+  active: boolean;
+  entries: BatchEntry[];
   updatedAt: number;
 }
 

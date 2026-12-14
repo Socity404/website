@@ -1,8 +1,9 @@
 import {
+  commitSiteChanges,
+  createGitBlobFromBytes,
   deleteFileFromRepo,
   getSiteData,
-  updateSiteData,
-  uploadBinaryFileToRepo
+  updateSiteData
 } from "./github";
 import {
   IRANIAN_WEEKDAYS,
@@ -13,6 +14,10 @@ import {
   toPersianDigits
 } from "./jalali";
 import {
+  fetchUrlAndCreateGitBlob,
+  sanitizeFileName
+} from "./remote-file";
+import {
   answerCallbackQuery,
   downloadTelegramFile,
   editMessageText,
@@ -20,12 +25,15 @@ import {
   sendMessage
 } from "./telegram";
 import type {
+  BatchEntry,
+  BatchSession,
   ClassItem,
   FlowType,
   InlineKeyboardButton,
   InlineKeyboardMarkup,
   MakeupItem,
   NoteItem,
+  PendingFileBlob,
   SiteData,
   TabKey,
   TelegramMessage,
@@ -33,8 +41,9 @@ import type {
   WizardState
 } from "./types";
 
-const MAX_UPLOAD_BYTES = 19 * 1024 * 1024;
+const MAX_TELEGRAM_UPLOAD_BYTES = 19 * 1024 * 1024;
 const STATE_TTL_SECONDS = 3600;
+const BATCH_TTL_SECONDS = 7200;
 const DELETE_PAGE_SIZE = 6;
 
 const TAB_LABELS: Record<TabKey, string> = {
@@ -45,6 +54,10 @@ const TAB_LABELS: Record<TabKey, string> = {
 
 function stateKey(userId: number): string {
   return `wizard:${userId}`;
+}
+
+function batchKey(userId: number): string {
+  return `batch:${userId}`;
 }
 
 function makeShortId(prefix: "n" | "c" | "m"): string {
@@ -69,14 +82,45 @@ function mainMenuMarkup(): InlineKeyboardMarkup {
       ],
       [
         { text: "➕ افزودن جبرانی", callback_data: "add:makeup" },
-        { text: "🗑 حذف مورد", callback_data: "del_menu" }
+        { text: "📦 افزودن دسته‌ای", callback_data: "batch:open" }
       ],
       [
-        { text: "📋 مشاهده لیست", callback_data: "list:all" },
-        { text: "❓ راهنما", callback_data: "help" }
-      ]
+        { text: "🗑 حذف مورد", callback_data: "del_menu" },
+        { text: "📋 مشاهده لیست", callback_data: "list:all" }
+      ],
+      [{ text: "❓ راهنما", callback_data: "help" }]
     ]
   };
+}
+
+function batchPanelMarkup(count: number): InlineKeyboardMarkup {
+  const rows: InlineKeyboardButton[][] = [
+    [
+      { text: "📁 + جزوه", callback_data: "batch_add:note" },
+      { text: "🗓 + کلاس هفتگی", callback_data: "batch_add:class" }
+    ],
+    [
+      { text: "🔄 + جبرانی", callback_data: "batch_add:makeup" },
+      { text: "📋 مشاهده صف", callback_data: "batch_view" }
+    ]
+  ];
+
+  if (count > 0) {
+    rows.push([
+      {
+        text: `✅ ثبت و انتشار همه (${toPersianDigits(count)} مورد)`,
+        callback_data: "batch_commit"
+      }
+    ]);
+    rows.push([
+      { text: "↩️ حذف آخرین مورد", callback_data: "batch_undo" },
+      { text: "🗑 لغو کل صف", callback_data: "batch_clear" }
+    ]);
+  } else {
+    rows.push([{ text: "🔙 بازگشت به منوی اصلی", callback_data: "menu" }]);
+  }
+
+  return { inline_keyboard: rows };
 }
 
 function cancelMarkup(withSkip = false): InlineKeyboardMarkup {
@@ -94,15 +138,6 @@ function chunkButtons(buttons: InlineKeyboardButton[], perRow = 2): InlineKeyboa
     rows.push(buttons.slice(i, i + perRow));
   }
   return rows;
-}
-
-function sanitizeFileName(rawName: string): string {
-  const trimmed = rawName.trim().replace(/[/\\?%*:|"<>]/g, "_");
-  const clean = trimmed.replace(/\s+/g, "_").replace(/[^a-zA-Z0-9._-]/g, "");
-  if (!clean || clean === "." || clean === "..") {
-    return "file.bin";
-  }
-  return clean.slice(-80);
 }
 
 function isValidHttpUrl(raw: string): boolean {
@@ -128,8 +163,27 @@ async function clearState(env: Env, userId: number): Promise<void> {
   await env.BOT_STATE_KV.delete(stateKey(userId));
 }
 
-function collectSuggestions(data: SiteData, field: "course" | "instructor"): string[] {
-  const all = [...data.notes, ...data.classes, ...data.makeups];
+async function loadBatch(env: Env, userId: number): Promise<BatchSession | null> {
+  return env.BOT_STATE_KV.get<BatchSession>(batchKey(userId), "json");
+}
+
+async function saveBatch(env: Env, userId: number, batch: BatchSession): Promise<void> {
+  await env.BOT_STATE_KV.put(batchKey(userId), JSON.stringify(batch), {
+    expirationTtl: BATCH_TTL_SECONDS
+  });
+}
+
+async function clearBatch(env: Env, userId: number): Promise<void> {
+  await env.BOT_STATE_KV.delete(batchKey(userId));
+}
+
+function collectSuggestions(
+  data: SiteData,
+  field: "course" | "instructor",
+  batch?: BatchSession | null
+): string[] {
+  const batchItems = (batch?.entries || []).map((e) => e.item);
+  const all = [...batchItems, ...data.notes, ...data.classes, ...data.makeups];
   const seen = new Set<string>();
   for (const item of all) {
     const val = (item as unknown as Record<string, string | undefined>)[field]?.trim();
@@ -143,23 +197,70 @@ function formatHelpText(): string {
   return [
     "📖 راهنمای ربات مدیریت سایت دانشگاه",
     "",
-    "می‌توانید از دکمه‌های منوی اصلی برای افزودن یا حذف مرحله‌به‌مرحله استفاده کنید، یا از دستورات سریع زیر:",
+    "1️⃣ افزودن دسته‌ای (چند مورد با یک رفرش سایت):",
+    "روی دکمه «📦 افزودن دسته‌ای» بزنید تا چند جزوه/کلاس/جبرانی را پشت‌سرهم به صف اضافه کنید و در پایان با یک دکمه همه را در ۱ کامیت منتشر کنید.",
     "",
-    "1️⃣ افزودن کلاس هفتگی:",
-    "/add_class نام درس | عنوان | شنبه | 10:00-12:00 | مکان | استاد | توضیحات",
+    "2️⃣ ارسال چندخطی سریع (همه در ۱ کامیت):",
+    "می‌توانید چند خط را همزمان در یک پیام بفرستید:",
+    "کلاس | نام درس | عنوان | شنبه | 10:00-12:00 | مکان | استاد",
+    "جبرانی | نام درس | عنوان | 1405/09/26 | 14:00-16:00 | مکان | استاد",
+    "جزوه | نام درس | عنوان | https://example.com/file.pdf | توضیحات",
     "",
-    "2️⃣ افزودن کلاس جبرانی (تاریخ‌دار):",
-    "/add_makeup نام درس | عنوان | 1405/09/26 | 14:00-16:00 | مکان | استاد | توضیحات",
-    "",
-    "3️⃣ افزودن جزوه با لینک (در پوشه درس):",
-    "/add_note نام درس | عنوان جزوه | https://example.com/file.pdf | توضیحات",
-    "(برای آپلود مستقیم فایل تا ۱۹ مگابایت از دکمه «➕ افزودن جزوه» استفاده کنید)",
+    "3️⃣ لینک جزوه‌ها (دور زدن محدودیت ۱۹ مگابایت تلگرام):",
+    "اگر در بخش جزوه لینک مستقیم فایل (تا ۴۵ مگابایت) بفرستید، ربات فایل را دانلود کرده و مستقیماً در مخزن گیت‌هاب آپلود می‌کند.",
     "",
     "4️⃣ دستورات دیگر:",
+    "/batch — باز کردن پنل افزودن دسته‌ای",
+    "/commit — انتشار موارد داخل صف دسته‌ای",
     "/list — مشاهده لیست موارد",
     "/del <شناسه> — حذف با شناسه",
-    "/cancel — لغو عملیات فعلی"
+    "/cancel — لغو مرحله فعلی"
   ].join("\n");
+}
+
+function formatBatchSummary(batch: BatchSession): string {
+  if (batch.entries.length === 0) {
+    return [
+      "📦 پنل افزودن دسته‌ای",
+      "تعداد موارد در صف: ۰",
+      "",
+      "با دکمه‌های زیر مورد جدید اضافه کنید یا یک پیام چندخطی بفرستید:",
+      "کلاس | درس | عنوان | شنبه | 10:00-12:00 | مکان | استاد",
+      "جبرانی | درس | عنوان | 1405/09/26 | 14:00-16:00 | مکان",
+      "جزوه | درس | عنوان | https://... | توضیحات"
+    ].join("\n");
+  }
+
+  const lines = [
+    `📦 صف افزودن دسته‌ای (${toPersianDigits(batch.entries.length)} مورد آماده انتشار):`,
+    ""
+  ];
+
+  batch.entries.forEach((entry, i) => {
+    const num = toPersianDigits(i + 1);
+    if (entry.kind === "note") {
+      const icon = entry.item.kind === "file" ? "📎" : "🔗";
+      lines.push(`${num}. 📁 جزوه [${entry.item.course}] ${entry.item.title} (${icon})`);
+    } else if (entry.kind === "class") {
+      const time = entry.item.endTime
+        ? `${entry.item.startTime}-${entry.item.endTime}`
+        : entry.item.startTime;
+      lines.push(
+        `${num}. 🗓 کلاس [${entry.item.course}] ${entry.item.title} — هر ${entry.item.weekday} (${toPersianDigits(time)})`
+      );
+    } else {
+      const time = entry.item.endTime
+        ? `${entry.item.startTime}-${entry.item.endTime}`
+        : entry.item.startTime;
+      lines.push(
+        `${num}. 🔄 جبرانی [${entry.item.course}] ${entry.item.title} — ${entry.item.weekday} ${toPersianDigits(entry.item.date)} (${toPersianDigits(time)})`
+      );
+    }
+  });
+
+  lines.push("");
+  lines.push("می‌توانید مورد دیگری اضافه کنید یا «✅ ثبت و انتشار همه» را بزنید تا با ۱ کامیت منتشر شوند.");
+  return lines.join("\n");
 }
 
 function formatSummaryList(data: SiteData): string {
@@ -254,8 +355,11 @@ async function promptForStep(
 
   switch (state.step) {
     case "course": {
-      const siteData = data || (await getSiteData(env)).data;
-      const suggestions = collectSuggestions(siteData, "course");
+      const [siteData, batch] = await Promise.all([
+        data ? Promise.resolve(data) : getSiteData(env).then((r) => r.data),
+        state.batchMode ? loadBatch(env, userId) : Promise.resolve(null)
+      ]);
+      const suggestions = collectSuggestions(siteData, "course", batch);
       state.suggestions = suggestions;
       await saveState(env, userId, state);
 
@@ -265,6 +369,7 @@ async function promptForStep(
       );
       rows.push([{ text: "❌ انصراف", callback_data: "cancel" }]);
 
+      const prefix = state.batchMode ? "📦 [صف دسته‌ای] " : "";
       const flowTitle =
         state.flow === "note"
           ? "افزودن جزوه"
@@ -277,7 +382,7 @@ async function promptForStep(
           : "نام درس را وارد کنید (مثلاً: ساختمان داده):";
       const hint = suggestions.length > 0 ? "\nیا یکی از درس‌های قبلی را انتخاب کنید:" : "";
 
-      await sendMessage(token, chatId, `📝 ${flowTitle}\n\nمرحله ۱: ${fieldHint}${hint}`, {
+      await sendMessage(token, chatId, `${prefix}📝 ${flowTitle}\n\nمرحله ۱: ${fieldHint}${hint}`, {
         inline_keyboard: rows
       });
       return;
@@ -339,8 +444,11 @@ async function promptForStep(
     }
 
     case "instructor": {
-      const siteData = data || (await getSiteData(env)).data;
-      const suggestions = collectSuggestions(siteData, "instructor");
+      const [siteData, batch] = await Promise.all([
+        data ? Promise.resolve(data) : getSiteData(env).then((r) => r.data),
+        state.batchMode ? loadBatch(env, userId) : Promise.resolve(null)
+      ]);
+      const suggestions = collectSuggestions(siteData, "instructor", batch);
       state.suggestions = suggestions;
       await saveState(env, userId, state);
 
@@ -379,7 +487,7 @@ async function promptForStep(
       await sendMessage(
         token,
         chatId,
-        "مرحله ۴ (آخر): فایل جزوه (PDF، عکس، زیپ و... تا ۱۹ مگابایت) را ارسال کنید\nیا لینک مستقیم جزوه (https://...) را بفرستید:",
+        "مرحله ۴ (آخر): فایل جزوه را بفرستید (تا ۱۹ مگابایت از تلگرام)\nیا لینک مستقیم دانلود فایل را ارسال کنید (تا ۴۵ مگابایت؛ ربات خودکار در گیت‌هاب آپلود می‌کند):",
         cancelMarkup(false)
       );
       return;
@@ -465,6 +573,100 @@ async function advanceAfterDate(
   await promptForStep(env, chatId, userId, state);
 }
 
+async function commitEntriesBatch(
+  env: Env,
+  entries: BatchEntry[],
+  commitMessage: string
+): Promise<void> {
+  const blobs: PendingFileBlob[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "note" && entry.blob) {
+      blobs.push(entry.blob);
+    }
+  }
+
+  await commitSiteChanges(
+    env,
+    (data) => {
+      for (const entry of entries) {
+        if (entry.kind === "note") data.notes.push(entry.item);
+        else if (entry.kind === "class") data.classes.push(entry.item);
+        else data.makeups.push(entry.item);
+      }
+    },
+    blobs,
+    commitMessage
+  );
+}
+
+async function enqueueOrCommitEntries(
+  env: Env,
+  chatId: number,
+  userId: number,
+  entries: BatchEntry[],
+  useBatchQueue: boolean,
+  extraNotices: string[] = []
+): Promise<void> {
+  const token = env.TELEGRAM_BOT_TOKEN;
+
+  if (useBatchQueue) {
+    const batch = (await loadBatch(env, userId)) || {
+      active: true,
+      entries: [],
+      updatedAt: Date.now()
+    };
+    batch.active = true;
+    batch.entries.push(...entries);
+    batch.updatedAt = Date.now();
+    await saveBatch(env, userId, batch);
+
+    const noticeText = extraNotices.length > 0 ? `\n${extraNotices.join("\n")}` : "";
+    await sendMessage(
+      token,
+      chatId,
+      `✅ ${toPersianDigits(entries.length)} مورد به صف اضافه شد!${noticeText}\n\n${formatBatchSummary(batch)}`,
+      batchPanelMarkup(batch.entries.length)
+    );
+    return;
+  }
+
+  const label =
+    entries.length === 1
+      ? `bot: add ${entries[0].kind} ${entries[0].item.course}`
+      : `bot: batch add ${entries.length} items`;
+
+  await commitEntriesBatch(env, entries, label);
+
+  const summaryLines = entries.map((e, idx) => {
+    const prefix = entries.length > 1 ? `${toPersianDigits(idx + 1)}. ` : "";
+    if (e.kind === "note") {
+      return `${prefix}📁 [${e.item.course}] ${e.item.title} (${e.item.id})`;
+    }
+    if (e.kind === "class") {
+      const t = e.item.endTime ? `${e.item.startTime}-${e.item.endTime}` : e.item.startTime;
+      return `${prefix}🗓 [${e.item.course}] ${e.item.title} — هر ${e.item.weekday} (${toPersianDigits(t)}) (${e.item.id})`;
+    }
+    const t = e.item.endTime ? `${e.item.startTime}-${e.item.endTime}` : e.item.startTime;
+    return `${prefix}🔄 [${e.item.course}] ${e.item.title} — ${e.item.weekday} ${toPersianDigits(e.item.date)} (${toPersianDigits(t)}) (${e.item.id})`;
+  });
+
+  const noticeText = extraNotices.length > 0 ? `\n${extraNotices.join("\n")}` : "";
+  await sendMessage(
+    token,
+    chatId,
+    [
+      `✅ ${toPersianDigits(entries.length)} مورد در ۱ کامیت با موفقیت ثبت شد!`,
+      ...summaryLines,
+      noticeText,
+      "",
+      "⏳ تغییرات تا حدود ۳۰ تا ۶۰ ثانیه روی سایت گیت‌هاب پیجز منتشر می‌شود."
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    mainMenuMarkup()
+  );
+}
+
 async function finalizeScheduleItem(
   env: Env,
   chatId: number,
@@ -472,6 +674,7 @@ async function finalizeScheduleItem(
   state: WizardState
 ): Promise<void> {
   const isMakeup = state.flow === "makeup";
+  await clearState(env, userId);
 
   if (isMakeup) {
     const newItem: MakeupItem = {
@@ -488,38 +691,12 @@ async function finalizeScheduleItem(
       createdAt: new Date().toISOString()
     };
 
-    await updateSiteData(
+    await enqueueOrCommitEntries(
       env,
-      (data) => {
-        data.makeups.push(newItem);
-      },
-      `bot: add makeup ${newItem.course} (${newItem.date})`
-    );
-
-    await clearState(env, userId);
-
-    const timeDisplay = newItem.endTime
-      ? `${newItem.startTime} تا ${newItem.endTime}`
-      : newItem.startTime;
-
-    await sendMessage(
-      env.TELEGRAM_BOT_TOKEN,
       chatId,
-      [
-        "✅ کلاس جبرانی با موفقیت ثبت شد!",
-        `📚 درس: ${newItem.course}`,
-        `📌 عنوان: ${newItem.title}`,
-        `📅 تاریخ: ${newItem.weekday} ${toPersianDigits(newItem.date)}`,
-        `⏰ ساعت: ${toPersianDigits(timeDisplay)}`,
-        newItem.location ? `📍 مکان: ${newItem.location}` : "",
-        newItem.instructor ? `👨‍🏫 استاد: ${newItem.instructor}` : "",
-        `🆔 شناسه: ${newItem.id}`,
-        "",
-        "⏳ تغییرات تا حدود ۳۰ تا ۶۰ ثانیه روی سایت گیت‌هاب پیجز منتشر می‌شود."
-      ]
-        .filter(Boolean)
-        .join("\n"),
-      mainMenuMarkup()
+      userId,
+      [{ kind: "makeup", item: newItem }],
+      Boolean(state.batchMode)
     );
     return;
   }
@@ -537,91 +714,58 @@ async function finalizeScheduleItem(
     createdAt: new Date().toISOString()
   };
 
-  await updateSiteData(
+  await enqueueOrCommitEntries(
     env,
-    (data) => {
-      data.classes.push(newClass);
-    },
-    `bot: add weekly class ${newClass.course} (${newClass.weekday})`
-  );
-
-  await clearState(env, userId);
-
-  const timeDisplay = newClass.endTime
-    ? `${newClass.startTime} تا ${newClass.endTime}`
-    : newClass.startTime;
-
-  await sendMessage(
-    env.TELEGRAM_BOT_TOKEN,
     chatId,
-    [
-      "✅ کلاس هفتگی با موفقیت ثبت شد!",
-      `📚 درس: ${newClass.course}`,
-      `📌 عنوان: ${newClass.title}`,
-      `🔁 روز هفته: هر ${newClass.weekday}`,
-      `⏰ ساعت: ${toPersianDigits(timeDisplay)}`,
-      newClass.location ? `📍 مکان: ${newClass.location}` : "",
-      newClass.instructor ? `👨‍🏫 استاد: ${newClass.instructor}` : "",
-      `🆔 شناسه: ${newClass.id}`,
-      "",
-      "⏳ تغییرات تا حدود ۳۰ تا ۶۰ ثانیه روی سایت گیت‌هاب پیجز منتشر می‌شود."
-    ]
-      .filter(Boolean)
-      .join("\n"),
-    mainMenuMarkup()
+    userId,
+    [{ kind: "class", item: newClass }],
+    Boolean(state.batchMode)
   );
 }
 
-async function finalizeNoteItem(
+async function buildNoteEntryFromUrl(
   env: Env,
-  chatId: number,
-  userId: number,
-  state: WizardState,
-  attachment: {
-    kind: "file" | "link";
-    url: string;
-    filePath?: string;
-    fileName?: string;
-    fileSize?: number;
+  draft: { course: string; title: string; description?: string },
+  rawUrl: string
+): Promise<{ entry: BatchEntry; notice?: string }> {
+  const res = await fetchUrlAndCreateGitBlob(env, rawUrl);
+
+  if (res.uploaded) {
+    const item: NoteItem = {
+      id: makeShortId("n"),
+      course: draft.course || "عمومی",
+      title: draft.title || "جزوه",
+      url: `./${res.repoPath}`,
+      filePath: res.repoPath,
+      fileName: res.fileName,
+      fileSize: res.fileSize,
+      kind: "file",
+      ...(draft.description ? { description: draft.description } : {}),
+      createdAt: new Date().toISOString()
+    };
+    return {
+      entry: {
+        kind: "note",
+        item,
+        blob: { path: res.repoPath, blobSha: res.blobSha }
+      }
+    };
   }
-): Promise<void> {
-  const newNote: NoteItem = {
+
+  const item: NoteItem = {
     id: makeShortId("n"),
-    course: state.draft.course || "عمومی",
-    title: state.draft.title || "جزوه",
-    url: attachment.url,
-    kind: attachment.kind,
-    ...(attachment.filePath ? { filePath: attachment.filePath } : {}),
-    ...(attachment.fileName ? { fileName: attachment.fileName } : {}),
-    ...(attachment.fileSize ? { fileSize: attachment.fileSize } : {}),
-    ...(state.draft.description ? { description: state.draft.description } : {}),
+    course: draft.course || "عمومی",
+    title: draft.title || "جزوه",
+    url: rawUrl.trim(),
+    kind: "link",
+    ...(draft.description ? { description: draft.description } : {}),
     createdAt: new Date().toISOString()
   };
 
-  await updateSiteData(
-    env,
-    (data) => {
-      data.notes.push(newNote);
-    },
-    `bot: add note ${newNote.course} - ${newNote.title}`
-  );
-
-  await clearState(env, userId);
-
-  await sendMessage(
-    env.TELEGRAM_BOT_TOKEN,
-    chatId,
-    [
-      "✅ جزوه با موفقیت در پوشه درس ثبت شد!",
-      `📁 پوشه درس: ${newNote.course}`,
-      `📌 عنوان: ${newNote.title}`,
-      newNote.fileName ? `📎 فایل: ${newNote.fileName}` : `🔗 لینک: ${newNote.url}`,
-      `🆔 شناسه: ${newNote.id}`,
-      "",
-      "⏳ تغییرات تا حدود ۳۰ تا ۶۰ ثانیه روی سایت گیت‌هاب پیجز منتشر می‌شود."
-    ].join("\n"),
-    mainMenuMarkup()
-  );
+  return {
+    entry: { kind: "note", item },
+    notice: `⚠️ دانلود مستقیم «${draft.title}» از لینک انجام نشد (${res.message})؛ به صورت لینک خارجی ذخیره شد.`
+  };
 }
 
 async function handleAttachmentMessage(
@@ -635,33 +779,53 @@ async function handleAttachmentMessage(
   const text = (message.text || "").trim();
 
   if (text && isValidHttpUrl(text)) {
-    await finalizeNoteItem(env, chatId, userId, state, {
-      kind: "link",
-      url: text
-    });
+    await sendMessage(token, chatId, "⏳ در حال دریافت فایل از لینک و آماده‌سازی برای مخزن گیت‌هاب...");
+    const { entry, notice } = await buildNoteEntryFromUrl(
+      env,
+      {
+        course: state.draft.course || "عمومی",
+        title: state.draft.title || "جزوه",
+        description: state.draft.description
+      },
+      text
+    );
+    await clearState(env, userId);
+    await enqueueOrCommitEntries(
+      env,
+      chatId,
+      userId,
+      [entry],
+      Boolean(state.batchMode),
+      notice ? [notice] : []
+    );
     return;
   }
 
   let fileId: string | undefined;
-  let originalName = "note-file";
+  let originalName = "handout";
+  let fallbackExt = "bin";
   let declaredSize = 0;
 
   if (message.document) {
     fileId = message.document.file_id;
     originalName = message.document.file_name || "document.pdf";
+    fallbackExt = "pdf";
     declaredSize = message.document.file_size || 0;
   } else if (message.photo && message.photo.length > 0) {
     const largest = message.photo[message.photo.length - 1];
     fileId = largest.file_id;
     originalName = `image-${Date.now()}.jpg`;
+    fallbackExt = "jpg";
     declaredSize = largest.file_size || 0;
   } else if (message.audio) {
     fileId = message.audio.file_id;
     originalName = message.audio.file_name || "audio.mp3";
+    fallbackExt = "mp3";
     declaredSize = message.audio.file_size || 0;
   } else if (message.video) {
     fileId = message.video.file_id;
     originalName = message.video.file_name || "video.mp4";
+    fallbackExt = "mp4";
     declaredSize = message.video.file_size || 0;
   }
 
@@ -669,64 +833,73 @@ async function handleAttachmentMessage(
     await sendMessage(
       token,
       chatId,
-      "❌ لطفاً یک فایل معتبر (PDF، عکس، زیپ و...) یا یک لینک معتبر (شروع با https://) ارسال کنید:",
+      "❌ لطفاً یک فایل معتبر ارسال کنید یا لینک مستقیم فایل (شروع با https://) را بفرستید:",
       cancelMarkup(false)
     );
     return;
   }
 
-  if (declaredSize > MAX_UPLOAD_BYTES) {
+  if (declaredSize > MAX_TELEGRAM_UPLOAD_BYTES) {
     await sendMessage(
       token,
       chatId,
-      "❌ حجم فایل بیشتر از ۱۹ مگابایت است. به دلیل محدودیت تلگرام، فایل‌های حجیم‌تر را در گوگل درایو یا تلگرام آپلود کرده و لینک آن را ارسال کنید:",
+      "❌ محدودیت دانلود مستقیم از تلگرام ۱۹ مگابایت است. فایل‌های تا ۴۵ مگابایت را به صورت لینک مستقیم دانلود بفرستید تا ربات خودش در گیت‌هاب آپلود کند:",
       cancelMarkup(false)
     );
     return;
   }
 
-  await sendMessage(token, chatId, "⏳ در حال دریافت و ذخیره فایل در گیت‌هاب...");
+  await sendMessage(token, chatId, "⏳ در حال دریافت فایل از تلگرام و آماده‌سازی برای گیت‌هاب...");
 
   try {
     const fileInfo = await getTelegramFileInfo(token, fileId);
-    if ((fileInfo.file_size || 0) > MAX_UPLOAD_BYTES) {
+    if ((fileInfo.file_size || 0) > MAX_TELEGRAM_UPLOAD_BYTES) {
       await sendMessage(
         token,
         chatId,
-        "❌ حجم فایل بیشتر از ۱۹ مگابایت است. لطفاً لینک فایل را ارسال کنید:",
+        "❌ حجم فایل بیش از ۱۹ مگابایت است. لطفاً لینک مستقیم دانلود فایل را ارسال کنید:",
         cancelMarkup(false)
       );
       return;
     }
 
-    const bytes = await downloadTelegramFile(token, fileInfo.file_path, MAX_UPLOAD_BYTES);
+    const bytes = await downloadTelegramFile(token, fileInfo.file_path, MAX_TELEGRAM_UPLOAD_BYTES);
     const extMatch = fileInfo.file_path.match(/\.([a-zA-Z0-9]{1,8})$/);
     const safeName = sanitizeFileName(
-      originalName.includes(".") || !extMatch ? originalName : `${originalName}.${extMatch[1]}`
+      originalName.includes(".") || !extMatch ? originalName : `${originalName}.${extMatch[1]}`,
+      extMatch?.[1] || fallbackExt
     );
     const repoPath = `uploads/${Date.now()}-${safeName}`;
+    const blobSha = await createGitBlobFromBytes(env, bytes);
 
-    await uploadBinaryFileToRepo(
-      env,
-      repoPath,
-      bytes,
-      `bot: upload note file ${safeName}`
-    );
-
-    await finalizeNoteItem(env, chatId, userId, state, {
-      kind: "file",
+    const item: NoteItem = {
+      id: makeShortId("n"),
+      course: state.draft.course || "عمومی",
+      title: state.draft.title || "جزوه",
       url: `./${repoPath}`,
       filePath: repoPath,
       fileName: safeName,
-      fileSize: bytes.byteLength
-    });
+      fileSize: bytes.byteLength,
+      kind: "file",
+      ...(state.draft.description ? { description: state.draft.description } : {}),
+      createdAt: new Date().toISOString()
+    };
+
+    await clearState(env, userId);
+    await enqueueOrCommitEntries(
+      env,
+      chatId,
+      userId,
+      [{ kind: "note", item, blob: { path: repoPath, blobSha } }],
+      Boolean(state.batchMode)
+    );
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
     if (errMsg === "FILE_TOO_LARGE") {
       await sendMessage(
         token,
         chatId,
-        "❌ حجم فایل بیشتر از ۱۹ مگابایت است. لطفاً لینک فایل را ارسال کنید:",
+        "❌ حجم فایل بیش از ۱۹ مگابایت است. لطفاً لینک مستقیم فایل را ارسال کنید:",
         cancelMarkup(false)
       );
       return;
@@ -989,179 +1162,254 @@ async function renderDeleteListPage(
   );
 }
 
-async function handleQuickCommand(
-  env: Env,
-  chatId: number,
-  text: string
-): Promise<boolean> {
-  const token = env.TELEGRAM_BOT_TOKEN;
+type ParsedBulkLine =
+  | { kind: "class"; item: ClassItem }
+  | { kind: "makeup"; item: MakeupItem }
+  | { kind: "note"; draft: { course: string; title: string; url: string; description?: string } };
 
-  if (text.startsWith("/add_class")) {
-    const payload = text.replace(/^\/add_class\s*/, "");
-    const parts = payload.split("|").map((s) => s.trim());
+function parseSingleBulkLine(rawLine: string): { ok: true; value: ParsedBulkLine } | { ok: false; error: string } {
+  const line = rawLine.trim();
+  const parts = line.split("|").map((s) => s.trim());
+  const head = parts[0] || "";
 
-    if (parts.length < 4) {
-      await sendMessage(
-        token,
-        chatId,
-        "❌ فرمت دستور ناقص است. نمونه:\n/add_class نام درس | عنوان | شنبه | 10:00-12:00 | مکان | استاد | توضیحات"
-      );
-      return true;
+  let kind: FlowType | null = null;
+  let fields: string[] = [];
+
+  if (head.startsWith("/add_class")) {
+    kind = "class";
+    const first = head.replace(/^\/add_class\s*/, "").trim();
+    fields = [first, ...parts.slice(1)];
+  } else if (head.startsWith("/add_makeup")) {
+    kind = "makeup";
+    const first = head.replace(/^\/add_makeup\s*/, "").trim();
+    fields = [first, ...parts.slice(1)];
+  } else if (head.startsWith("/add_note")) {
+    kind = "note";
+    const first = head.replace(/^\/add_note\s*/, "").trim();
+    fields = [first, ...parts.slice(1)];
+  } else if (head === "کلاس" || head.toLowerCase() === "class") {
+    kind = "class";
+    fields = parts.slice(1);
+  } else if (head === "جبرانی" || head.toLowerCase() === "makeup") {
+    kind = "makeup";
+    fields = parts.slice(1);
+  } else if (head === "جزوه" || head.toLowerCase() === "note") {
+    kind = "note";
+    fields = parts.slice(1);
+  } else {
+    return {
+      ok: false,
+      error: "نوع خط مشخص نیست (با «کلاس |»، «جبرانی |» یا «جزوه |» یا /add_... شروع کنید)."
+    };
+  }
+
+  if (kind === "class") {
+    if (fields.length < 4) {
+      return {
+        ok: false,
+        error: "فرمت کلاس ناقص است (درس | عنوان | روز هفته | ساعت)."
+      };
     }
-
-    const [course, title, rawDay, rawTime, location = "", instructor = "", description = ""] = parts;
+    const [course, title, rawDay, rawTime, location = "", instructor = "", description = ""] = fields;
     const weekday = normalizeWeekday(rawDay);
     if (!weekday) {
-      await sendMessage(
-        token,
-        chatId,
-        "❌ روز هفته نامعتبر است (مثال: شنبه، یکشنبه، دوشنبه، سه‌شنبه، چهارشنبه، پنجشنبه، جمعه)."
-      );
-      return true;
+      return { ok: false, error: `روز هفته نامعتبر: «${rawDay}»` };
     }
     const parsedTime = parseTimeRange(rawTime);
     if (!parsedTime) {
-      await sendMessage(token, chatId, "❌ ساعت نامعتبر است (مثال: 10:00-12:00).");
+      return { ok: false, error: `ساعت نامعتبر: «${rawTime}»` };
+    }
+    return {
+      ok: true,
+      value: {
+        kind: "class",
+        item: {
+          id: makeShortId("c"),
+          course: course || "عمومی",
+          title: title || "کلاس هفتگی",
+          weekday,
+          startTime: parsedTime.startTime,
+          ...(parsedTime.endTime ? { endTime: parsedTime.endTime } : {}),
+          ...(location ? { location } : {}),
+          ...(instructor ? { instructor } : {}),
+          ...(description ? { description } : {}),
+          createdAt: new Date().toISOString()
+        }
+      }
+    };
+  }
+
+  if (kind === "makeup") {
+    if (fields.length < 4) {
+      return {
+        ok: false,
+        error: "فرمت جبرانی ناقص است (درس | عنوان | تاریخ شمسی | ساعت)."
+      };
+    }
+    const [course, title, rawDate, rawTime, location = "", instructor = "", description = ""] = fields;
+    const parsedDate = parseJalaliDate(rawDate);
+    if (!parsedDate) {
+      return { ok: false, error: `تاریخ شمسی نامعتبر: «${rawDate}»` };
+    }
+    const parsedTime = parseTimeRange(rawTime);
+    if (!parsedTime) {
+      return { ok: false, error: `ساعت نامعتبر: «${rawTime}»` };
+    }
+    return {
+      ok: true,
+      value: {
+        kind: "makeup",
+        item: {
+          id: makeShortId("m"),
+          course: course || "عمومی",
+          title: title || "کلاس جبرانی",
+          date: parsedDate.normalized,
+          weekday: parsedDate.weekday,
+          startTime: parsedTime.startTime,
+          ...(parsedTime.endTime ? { endTime: parsedTime.endTime } : {}),
+          ...(location ? { location } : {}),
+          ...(instructor ? { instructor } : {}),
+          ...(description ? { description } : {}),
+          createdAt: new Date().toISOString()
+        }
+      }
+    };
+  }
+
+  if (fields.length < 3) {
+    return {
+      ok: false,
+      error: "فرمت جزوه ناقص است (درس | عنوان | لینک | توضیحات)."
+    };
+  }
+  const course = fields[0];
+  const title = fields[1];
+  let url = fields[2];
+  let description = fields[3] || "";
+  if (!isValidHttpUrl(url) && fields.length >= 4 && isValidHttpUrl(fields[3])) {
+    url = fields[3];
+    description = fields[4] || "";
+  }
+  if (!isValidHttpUrl(url)) {
+    return { ok: false, error: `لینک جزوه باید با http:// یا https:// شروع شود.` };
+  }
+  return {
+    ok: true,
+    value: {
+      kind: "note",
+      draft: {
+        course: course || "عمومی",
+        title: title || "جزوه",
+        url,
+        ...(description ? { description } : {})
+      }
+    }
+  };
+}
+
+function looksLikeBulkCommandText(text: string): boolean {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return false;
+  return lines.every((l) =>
+    /^(?:\/add_(?:class|makeup|note)\b|(?:کلاس|جبرانی|جزوه|class|makeup|note)\s*\|)/i.test(l)
+  );
+}
+
+async function handleBulkLines(
+  env: Env,
+  chatId: number,
+  userId: number,
+  text: string,
+  useBatchQueue: boolean
+): Promise<boolean> {
+  if (!looksLikeBulkCommandText(text)) return false;
+
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const parsed: ParsedBulkLine[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const res = parseSingleBulkLine(lines[i]);
+    if (!res.ok) {
+      await sendMessage(
+        env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        `❌ خطا در خط ${toPersianDigits(i + 1)}: ${res.error}\nهیچ موردی ثبت نشد.`
+      );
       return true;
     }
+    parsed.push(res.value);
+  }
 
-    const item: ClassItem = {
-      id: makeShortId("c"),
-      course: course || "عمومی",
-      title: title || "کلاس هفتگی",
-      weekday,
-      startTime: parsedTime.startTime,
-      ...(parsedTime.endTime ? { endTime: parsedTime.endTime } : {}),
-      ...(location ? { location } : {}),
-      ...(instructor ? { instructor } : {}),
-      ...(description ? { description } : {}),
-      createdAt: new Date().toISOString()
-    };
-
-    await updateSiteData(
-      env,
-      (data) => {
-        data.classes.push(item);
-      },
-      `bot: quick add weekly class ${item.course}`
+  const hasNoteUrl = parsed.some((p) => p.kind === "note");
+  if (hasNoteUrl) {
+    await sendMessage(
+      env.TELEGRAM_BOT_TOKEN,
+      chatId,
+      "⏳ در حال دریافت فایل‌ها از لینک‌ها و آماده‌سازی برای گیت‌هاب..."
     );
+  }
 
+  const entries: BatchEntry[] = [];
+  const notices: string[] = [];
+
+  for (const p of parsed) {
+    if (p.kind === "note") {
+      const res = await buildNoteEntryFromUrl(env, p.draft, p.draft.url);
+      entries.push(res.entry);
+      if (res.notice) notices.push(res.notice);
+    } else if (p.kind === "class") {
+      entries.push({ kind: "class", item: p.item });
+    } else {
+      entries.push({ kind: "makeup", item: p.item });
+    }
+  }
+
+  await enqueueOrCommitEntries(env, chatId, userId, entries, useBatchQueue, notices);
+  return true;
+}
+
+async function handleQuickCommand(
+  env: Env,
+  chatId: number,
+  userId: number,
+  text: string,
+  useBatchQueue: boolean
+): Promise<boolean> {
+  const token = env.TELEGRAM_BOT_TOKEN;
+
+  if (looksLikeBulkCommandText(text)) {
+    return handleBulkLines(env, chatId, userId, text, useBatchQueue);
+  }
+
+  if (text.startsWith("/add_class")) {
     await sendMessage(
       token,
       chatId,
-      `✅ کلاس هفتگی ثبت شد!\n[${item.course}] ${item.title} — هر ${item.weekday} (${item.id})`,
-      mainMenuMarkup()
+      "❌ فرمت دستور ناقص است. نمونه:\n/add_class نام درس | عنوان | شنبه | 10:00-12:00 | مکان | استاد | توضیحات"
     );
     return true;
   }
 
   if (text.startsWith("/add_makeup")) {
-    const payload = text.replace(/^\/add_makeup\s*/, "");
-    const parts = payload.split("|").map((s) => s.trim());
-
-    if (parts.length < 4) {
-      await sendMessage(
-        token,
-        chatId,
-        "❌ فرمت دستور ناقص است. نمونه:\n/add_makeup نام درس | عنوان | 1405/09/26 | 14:00-16:00 | مکان | استاد | توضیحات"
-      );
-      return true;
-    }
-
-    const [course, title, rawDate, rawTime, location = "", instructor = "", description = ""] = parts;
-    const parsedDate = parseJalaliDate(rawDate);
-    if (!parsedDate) {
-      await sendMessage(token, chatId, "❌ تاریخ شمسی نامعتبر است (مثال: 1405/09/26).");
-      return true;
-    }
-    const parsedTime = parseTimeRange(rawTime);
-    if (!parsedTime) {
-      await sendMessage(token, chatId, "❌ ساعت نامعتبر است (مثال: 14:00-16:00).");
-      return true;
-    }
-
-    const item: MakeupItem = {
-      id: makeShortId("m"),
-      course: course || "عمومی",
-      title: title || "کلاس جبرانی",
-      date: parsedDate.normalized,
-      weekday: parsedDate.weekday,
-      startTime: parsedTime.startTime,
-      ...(parsedTime.endTime ? { endTime: parsedTime.endTime } : {}),
-      ...(location ? { location } : {}),
-      ...(instructor ? { instructor } : {}),
-      ...(description ? { description } : {}),
-      createdAt: new Date().toISOString()
-    };
-
-    await updateSiteData(
-      env,
-      (data) => {
-        data.makeups.push(item);
-      },
-      `bot: quick add makeup ${item.course}`
-    );
-
     await sendMessage(
       token,
       chatId,
-      `✅ کلاس جبرانی ثبت شد!\n[${item.course}] ${item.title} — ${item.weekday} ${toPersianDigits(item.date)} (${item.id})`,
-      mainMenuMarkup()
+      "❌ فرمت دستور ناقص است. نمونه:\n/add_makeup نام درس | عنوان | 1405/09/26 | 14:00-16:00 | مکان | استاد | توضیحات"
     );
     return true;
   }
 
   if (text.startsWith("/add_note")) {
-    const payload = text.replace(/^\/add_note\s*/, "");
-    const parts = payload.split("|").map((s) => s.trim());
-    if (parts.length < 3) {
-      await sendMessage(
-        token,
-        chatId,
-        "❌ فرمت دستور ناقص است. نمونه:\n/add_note نام درس | عنوان جزوه | https://example.com/file.pdf | توضیحات"
-      );
-      return true;
-    }
-
-    let course = parts[0];
-    let title = parts[1];
-    let url = parts[2];
-    let description = parts[3] || "";
-
-    // Gracefully accept legacy 5-part format if parts[2] was a date
-    if (!isValidHttpUrl(url) && parts.length >= 4 && isValidHttpUrl(parts[3])) {
-      url = parts[3];
-      description = parts[4] || "";
-    }
-
-    if (!isValidHttpUrl(url)) {
-      await sendMessage(token, chatId, "❌ لینک باید با http:// یا https:// شروع شود.");
-      return true;
-    }
-
-    const note: NoteItem = {
-      id: makeShortId("n"),
-      course: course || "عمومی",
-      title: title || "جزوه",
-      url,
-      kind: "link",
-      ...(description ? { description } : {}),
-      createdAt: new Date().toISOString()
-    };
-
-    await updateSiteData(
-      env,
-      (data) => {
-        data.notes.push(note);
-      },
-      `bot: quick add note ${note.course}`
-    );
-
     await sendMessage(
       token,
       chatId,
-      `✅ جزوه ثبت شد!\n[📁 ${note.course}] ${note.title} (${note.id})`,
-      mainMenuMarkup()
+      "❌ فرمت دستور ناقص است. نمونه:\n/add_note نام درس | عنوان جزوه | https://example.com/file.pdf | توضیحات"
     );
     return true;
   }
@@ -1183,6 +1431,57 @@ async function handleQuickCommand(
   }
 
   return false;
+}
+
+async function commitActiveBatch(
+  env: Env,
+  chatId: number,
+  userId: number,
+  messageId?: number
+): Promise<void> {
+  const token = env.TELEGRAM_BOT_TOKEN;
+  const batch = await loadBatch(env, userId);
+
+  if (!batch || batch.entries.length === 0) {
+    const msg = "⚠️ صف افزودن دسته‌ای خالی است.";
+    if (messageId) {
+      await editMessageText(token, chatId, messageId, msg, batchPanelMarkup(0));
+    } else {
+      await sendMessage(token, chatId, msg, mainMenuMarkup());
+    }
+    return;
+  }
+
+  if (messageId) {
+    await editMessageText(
+      token,
+      chatId,
+      messageId,
+      `⏳ در حال ثبت ${toPersianDigits(batch.entries.length)} مورد در یک کامیت گیت‌هاب...`
+    );
+  } else {
+    await sendMessage(
+      token,
+      chatId,
+      `⏳ در حال ثبت ${toPersianDigits(batch.entries.length)} مورد در یک کامیت گیت‌هاب...`
+    );
+  }
+
+  await commitEntriesBatch(
+    env,
+    batch.entries,
+    `bot: batch commit ${batch.entries.length} items`
+  );
+  await clearBatch(env, userId);
+  await clearState(env, userId);
+
+  const msg = [
+    `✅ هر ${toPersianDigits(batch.entries.length)} مورد با موفقیت در ۱ کامیت منتشر شدند!`,
+    "",
+    "⏳ تغییرات تا حدود ۳۰ تا ۶۰ ثانیه روی سایت گیت‌هاب پیجز قابل مشاهده خواهد بود."
+  ].join("\n");
+
+  await sendMessage(token, chatId, msg, mainMenuMarkup());
 }
 
 async function handleCallbackQuery(env: Env, update: TelegramUpdate): Promise<void> {
@@ -1215,7 +1514,22 @@ async function handleCallbackQuery(env: Env, update: TelegramUpdate): Promise<vo
   }
 
   if (data === "cancel") {
+    const prev = await loadState(env, userId);
     await clearState(env, userId);
+    if (prev?.batchMode) {
+      const batch = (await loadBatch(env, userId)) || {
+        active: true,
+        entries: [],
+        updatedAt: Date.now()
+      };
+      await sendMessage(
+        token,
+        chatId,
+        `❌ افزودن این مورد لغو شد.\n\n${formatBatchSummary(batch)}`,
+        batchPanelMarkup(batch.entries.length)
+      );
+      return;
+    }
     await sendMessage(token, chatId, "❌ عملیات لغو شد.", mainMenuMarkup());
     return;
   }
@@ -1228,6 +1542,82 @@ async function handleCallbackQuery(env: Env, update: TelegramUpdate): Promise<vo
   if (data === "list:all") {
     const { data: siteData } = await getSiteData(env);
     await sendMessage(token, chatId, formatSummaryList(siteData), mainMenuMarkup());
+    return;
+  }
+
+  if (data === "batch:open" || data === "batch_view") {
+    await clearState(env, userId);
+    const batch = (await loadBatch(env, userId)) || {
+      active: true,
+      entries: [],
+      updatedAt: Date.now()
+    };
+    batch.active = true;
+    batch.updatedAt = Date.now();
+    await saveBatch(env, userId, batch);
+    await editMessageText(
+      token,
+      chatId,
+      messageId,
+      formatBatchSummary(batch),
+      batchPanelMarkup(batch.entries.length)
+    );
+    return;
+  }
+
+  if (data === "batch_undo") {
+    const batch = await loadBatch(env, userId);
+    if (!batch || batch.entries.length === 0) {
+      await editMessageText(
+        token,
+        chatId,
+        messageId,
+        "صف خالی است.",
+        batchPanelMarkup(0)
+      );
+      return;
+    }
+    batch.entries.pop();
+    batch.updatedAt = Date.now();
+    await saveBatch(env, userId, batch);
+    await editMessageText(
+      token,
+      chatId,
+      messageId,
+      `↩️ آخرین مورد از صف حذف شد.\n\n${formatBatchSummary(batch)}`,
+      batchPanelMarkup(batch.entries.length)
+    );
+    return;
+  }
+
+  if (data === "batch_clear") {
+    await clearState(env, userId);
+    await clearBatch(env, userId);
+    await editMessageText(
+      token,
+      chatId,
+      messageId,
+      "🗑 صف افزودن دسته‌ای لغو و پاک شد.",
+      mainMenuMarkup()
+    );
+    return;
+  }
+
+  if (data === "batch_commit") {
+    await commitActiveBatch(env, chatId, userId, messageId);
+    return;
+  }
+
+  if (data.startsWith("batch_add:")) {
+    const flow = data.slice(10) as FlowType;
+    const state: WizardState = {
+      flow,
+      step: "course",
+      batchMode: true,
+      draft: {},
+      updatedAt: Date.now()
+    };
+    await promptForStep(env, chatId, userId, state);
     return;
   }
 
@@ -1284,6 +1674,7 @@ async function handleCallbackQuery(env: Env, update: TelegramUpdate): Promise<vo
     const state: WizardState = {
       flow,
       step: "course",
+      batchMode: false,
       draft: {},
       updatedAt: Date.now()
     };
@@ -1383,7 +1774,41 @@ export async function processTelegramUpdate(
 
     if (text === "/cancel") {
       await clearState(env, userId);
+      const batch = await loadBatch(env, userId);
+      if (batch?.active) {
+        await sendMessage(
+          token,
+          chatId,
+          `❌ مرحله فعلی لغو شد.\n\n${formatBatchSummary(batch)}`,
+          batchPanelMarkup(batch.entries.length)
+        );
+        return;
+      }
       await sendMessage(token, chatId, "❌ عملیات لغو شد.", mainMenuMarkup());
+      return;
+    }
+
+    if (text === "/batch") {
+      await clearState(env, userId);
+      const batch = (await loadBatch(env, userId)) || {
+        active: true,
+        entries: [],
+        updatedAt: Date.now()
+      };
+      batch.active = true;
+      batch.updatedAt = Date.now();
+      await saveBatch(env, userId, batch);
+      await sendMessage(
+        token,
+        chatId,
+        formatBatchSummary(batch),
+        batchPanelMarkup(batch.entries.length)
+      );
+      return;
+    }
+
+    if (text === "/commit" || text === "/done") {
+      await commitActiveBatch(env, chatId, userId);
       return;
     }
 
@@ -1398,12 +1823,19 @@ export async function processTelegramUpdate(
       return;
     }
 
-    if (await handleQuickCommand(env, chatId, text)) {
+    const batch = await loadBatch(env, userId);
+    const inBatch = Boolean(batch?.active);
+
+    if (await handleQuickCommand(env, chatId, userId, text, inBatch)) {
       return;
     }
 
     const state = await loadState(env, userId);
     if (!state) {
+      if (inBatch && batch) {
+        await sendMessage(token, chatId, formatBatchSummary(batch), batchPanelMarkup(batch.entries.length));
+        return;
+      }
       await sendMessage(
         token,
         chatId,
