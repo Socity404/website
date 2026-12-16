@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-16T05:12:43.256Z",
+  "updatedAt": "2026-12-16T07:40:15.575Z",
   "notes": [
     {
       "id": "n_122ac005716e",
@@ -72,7 +72,78 @@
       "createdAt": "2026-12-14T13:16:48.905Z"
     }
   ],
-  "classes": [],
+  "classes": [
+    {
+      "id": "c_de7ab30e13a9",
+      "course": "فیزیک 1",
+      "title": "کلاس هفتگی",
+      "weekday": "یکشنبه",
+      "startTime": "08:00",
+      "endTime": "11:00",
+      "instructor": "انیسه مبارک آبادی",
+      "createdAt": "2026-12-16T07:37:23.177Z"
+    },
+    {
+      "id": "c_4b8efea38c0a",
+      "course": "فیزیک مکانیک",
+      "title": "کلاس هفتگی",
+      "weekday": "یکشنبه",
+      "startTime": "13:00",
+      "endTime": "14:00",
+      "instructor": "حسین بابایی",
+      "createdAt": "2026-12-16T07:37:53.808Z"
+    },
+    {
+      "id": "c_7f4f20371853",
+      "course": "دانش خانواده و جمعیت",
+      "title": "کلاس هفتگی",
+      "weekday": "دوشنبه",
+      "startTime": "09:30",
+      "endTime": "11:00",
+      "instructor": "حبیب اله صابری نسب",
+      "createdAt": "2026-12-16T07:38:13.898Z"
+    },
+    {
+      "id": "c_309187386d89",
+      "course": "ریاضیات پایه",
+      "title": "کلاس هفتگی",
+      "weekday": "سه‌شنبه",
+      "startTime": "09:30",
+      "endTime": "11:00",
+      "instructor": "رضا جعفری نیا",
+      "createdAt": "2026-12-16T07:38:46.479Z"
+    },
+    {
+      "id": "c_28bbfc5382d0",
+      "course": "ریاضی عمومی",
+      "title": "کلاس هفتگی",
+      "weekday": "سه‌شنبه",
+      "startTime": "13:00",
+      "endTime": "16:00",
+      "instructor": "علی هداوند",
+      "createdAt": "2026-12-16T07:39:10.791Z"
+    },
+    {
+      "id": "c_246e9c5d3039",
+      "course": "فارسی",
+      "title": "کلاس هفتگی",
+      "weekday": "چهارشنبه",
+      "startTime": "10:15",
+      "endTime": "12:30",
+      "instructor": "علی اسکندری",
+      "createdAt": "2026-12-16T07:39:34.791Z"
+    },
+    {
+      "id": "c_edd7384d1ffe",
+      "course": "زبان انگلیسی پیش دانشگاهی",
+      "title": "کلاس هفتگی",
+      "weekday": "پنجشنبه",
+      "startTime": "11:00",
+      "endTime": "12:30",
+      "instructor": "سارا عباسی",
+      "createdAt": "2026-12-16T07:40:12.581Z"
+    }
+  ],
   "makeups": [
     {
       "id": "m_1103727b9d7c",
@@ -155,5 +226,6 @@
       "endTime": "18:00",
       "createdAt": "2026-12-15T20:02:09.911Z"
     }
-  ]
+  ],
+  "announcements": []
 }
