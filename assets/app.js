@@ -7,7 +7,7 @@
   const config = window.SITE_CONFIG || {};
   const J = window.JalaliUtils;
 
-  const TAB_KEYS = ["notes", "classes", "makeups"];
+  const TAB_KEYS = ["notes", "classes", "makeups", "announcements"];
 
   const state = {
     activeTab: "notes",
@@ -15,11 +15,13 @@
     selectedCourse: "all",
     selectedNoteFolder: null,
     upcomingOnly: false,
+    pastOnly: false,
     data: {
       updatedAt: null,
       notes: [],
       classes: [],
-      makeups: []
+      makeups: [],
+      announcements: []
     }
   };
 
@@ -32,8 +34,11 @@
     themeToggle: document.getElementById("theme-toggle"),
     refreshBtn: document.getElementById("refresh-btn"),
     searchInput: document.getElementById("search-input"),
+    makeupFiltersWrap: document.getElementById("makeup-filters-wrap"),
     upcomingWrap: document.getElementById("upcoming-filter-wrap"),
     upcomingCheckbox: document.getElementById("upcoming-only"),
+    pastWrap: document.getElementById("past-filter-wrap"),
+    pastCheckbox: document.getElementById("past-only"),
     courseFilters: document.getElementById("course-filters"),
     cardsContainer: document.getElementById("cards-container"),
     errorBanner: document.getElementById("error-banner"),
@@ -41,7 +46,8 @@
     tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
     countNotes: document.getElementById("count-notes"),
     countClasses: document.getElementById("count-classes"),
-    countMakeups: document.getElementById("count-makeups")
+    countMakeups: document.getElementById("count-makeups"),
+    countAnnouncements: document.getElementById("count-announcements")
   };
 
   function initBranding() {
@@ -129,9 +135,9 @@
     });
 
     if (tabKey === "makeups") {
-      els.upcomingWrap.classList.remove("hidden");
+      els.makeupFiltersWrap.classList.remove("hidden");
     } else {
-      els.upcomingWrap.classList.add("hidden");
+      els.makeupFiltersWrap.classList.add("hidden");
     }
 
     if (updateHash) {
@@ -156,17 +162,24 @@
         throw new Error(`HTTP ${response.status}`);
       }
       const json = await response.json();
+      const todayJdn = J.getTodayTehranJalali().jdn;
 
       state.data = {
         updatedAt: json.updatedAt || null,
         notes: Array.isArray(json.notes) ? [...json.notes].sort(J.compareNotesByDateDesc) : [],
         classes: Array.isArray(json.classes) ? [...json.classes].sort(J.compareWeeklyClasses) : [],
-        makeups: Array.isArray(json.makeups) ? [...json.makeups].sort(J.compareItemsByDateAsc) : []
+        makeups: Array.isArray(json.makeups)
+          ? [...json.makeups].sort((a, b) => J.compareMakeupsByStatusAsc(a, b, todayJdn))
+          : [],
+        announcements: Array.isArray(json.announcements)
+          ? [...json.announcements].sort(J.compareAnnouncements)
+          : []
       };
 
       els.countNotes.textContent = J.toPersianDigits(state.data.notes.length);
       els.countClasses.textContent = J.toPersianDigits(state.data.classes.length);
       els.countMakeups.textContent = J.toPersianDigits(state.data.makeups.length);
+      els.countAnnouncements.textContent = J.toPersianDigits(state.data.announcements.length);
 
       els.lastUpdated.textContent = state.data.updatedAt
         ? `آخرین بروزرسانی: ${J.formatIsoToTehranJalali(state.data.updatedAt)}`
@@ -197,8 +210,8 @@
   function renderCourseFilters() {
     els.courseFilters.replaceChildren();
 
-    // Notes tab uses dedicated subject folders instead of filter chips
-    if (state.activeTab === "notes") {
+    // Notes tab uses subject folders and announcements have no course filters
+    if (state.activeTab === "notes" || state.activeTab === "announcements") {
       return;
     }
 
@@ -245,6 +258,7 @@
       [
         item.course,
         item.title,
+        item.text,
         item.date,
         item.weekday,
         item.instructor,
@@ -275,6 +289,11 @@
 
     if (state.activeTab === "classes") {
       renderWeeklyClassesTab();
+      return;
+    }
+
+    if (state.activeTab === "announcements") {
+      renderAnnouncementsTab();
       return;
     }
 
@@ -451,25 +470,33 @@
     const query = J.toAsciiDigits(state.search).trim().toLowerCase();
     const todayJdn = J.getTodayTehranJalali().jdn;
 
-    const filtered = state.data.makeups.filter((item) => {
-      if (state.selectedCourse !== "all" && (item.course || "").trim() !== state.selectedCourse) {
-        return false;
-      }
-      if (state.upcomingOnly) {
-        const parsed = J.parseJalaliDate(item.date);
-        if (parsed && parsed.jdn < todayJdn) {
+    const filtered = state.data.makeups
+      .filter((item) => {
+        if (state.selectedCourse !== "all" && (item.course || "").trim() !== state.selectedCourse) {
           return false;
         }
-      }
-      return matchesSearch(item, query);
-    });
+        const parsed = J.parseJalaliDate(item.date);
+        const isPast = Boolean(parsed && parsed.jdn < todayJdn);
+        if (state.upcomingOnly && isPast) {
+          return false;
+        }
+        if (state.pastOnly && !isPast) {
+          return false;
+        }
+        return matchesSearch(item, query);
+      })
+      .sort((a, b) => J.compareMakeupsByStatusAsc(a, b, todayJdn));
 
     if (filtered.length === 0) {
-      const isFiltered = Boolean(query) || state.selectedCourse !== "all" || state.upcomingOnly;
+      const isFiltered =
+        Boolean(query) ||
+        state.selectedCourse !== "all" ||
+        state.upcomingOnly ||
+        state.pastOnly;
       renderEmptyBox(
         isFiltered ? "کلاس جبرانی با این فیلتر پیدا نشد" : "هیچ کلاس جبرانی ثبت نشده است",
         isFiltered
-          ? "عبارت جستجو یا فیلتر درس را تغییر دهید."
+          ? "عبارت جستجو یا فیلترها را تغییر دهید."
           : "کلاس‌های جبرانی جدید پس از ثبت توسط ادمین در ربات تلگرام، اینجا نمایش داده می‌شوند."
       );
       return;
@@ -480,6 +507,61 @@
       grid.appendChild(buildMakeupCard(item, todayJdn));
     }
     els.cardsContainer.appendChild(grid);
+  }
+
+  function renderAnnouncementsTab() {
+    const query = J.toAsciiDigits(state.search).trim().toLowerCase();
+    const filtered = state.data.announcements
+      .filter((item) => matchesSearch(item, query))
+      .sort(J.compareAnnouncements);
+
+    if (filtered.length === 0) {
+      const isFiltered = Boolean(query);
+      renderEmptyBox(
+        isFiltered ? "اعلانی با این جستجو پیدا نشد" : "هنوز اعلانی ثبت نشده است",
+        isFiltered
+          ? "عبارت جستجو را تغییر دهید."
+          : "اطلاعیه‌ها و متن‌های ارسالی ادمین در ربات تلگرام، اینجا نمایش داده می‌شوند."
+      );
+      return;
+    }
+
+    const list = createEl("div", "announcements-list");
+    for (const item of filtered) {
+      list.appendChild(buildAnnouncementCard(item));
+    }
+    els.cardsContainer.appendChild(list);
+  }
+
+  function buildAnnouncementCard(item) {
+    const card = createEl(
+      "article",
+      item.pinned ? "card card-announcement card-pinned" : "card card-announcement"
+    );
+    const header = createEl("div", "card-header");
+    const badges = createEl("div", "badges-row");
+
+    if (item.pinned) {
+      badges.appendChild(createEl("span", "badge badge-pinned", "📌 پین شده"));
+    }
+    badges.appendChild(createEl("span", "badge badge-announcement", "📢 اعلان"));
+    header.appendChild(badges);
+
+    if (item.createdAt) {
+      const timeLabel = J.formatIsoToTehranJalali(item.createdAt);
+      if (timeLabel) {
+        header.appendChild(createEl("span", "announcement-date", timeLabel));
+      }
+    }
+
+    card.appendChild(header);
+
+    if (item.title) {
+      card.appendChild(createEl("h3", "card-title", item.title));
+    }
+
+    card.appendChild(createEl("p", "announcement-text", item.text || ""));
+    return card;
   }
 
   function buildNoteCard(item, showFolderBadge) {
@@ -628,6 +710,28 @@
     }
 
     header.appendChild(badges);
+
+    if (statusKind === "past") {
+      const checkMark = createEl("span", "past-check-mark");
+      checkMark.setAttribute("title", "برگزار شده");
+      checkMark.setAttribute("aria-label", "برگزار شده");
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("width", "16");
+      svg.setAttribute("height", "16");
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", "currentColor");
+      svg.setAttribute("stroke-width", "3");
+      svg.setAttribute("stroke-linecap", "round");
+      svg.setAttribute("stroke-linejoin", "round");
+      svg.setAttribute("aria-hidden", "true");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", "M20 6 9 17l-5-5");
+      svg.appendChild(path);
+      checkMark.appendChild(svg);
+      header.appendChild(checkMark);
+    }
+
     card.appendChild(header);
 
     card.appendChild(createEl("h3", "card-title", item.title || "کلاس جبرانی"));
@@ -686,6 +790,23 @@
 
     els.upcomingCheckbox.addEventListener("change", (e) => {
       state.upcomingOnly = e.target.checked;
+      if (state.upcomingOnly) {
+        state.pastOnly = false;
+        els.pastCheckbox.checked = false;
+        els.pastWrap.classList.remove("is-active");
+      }
+      els.upcomingWrap.classList.toggle("is-active", state.upcomingOnly);
+      renderContent();
+    });
+
+    els.pastCheckbox.addEventListener("change", (e) => {
+      state.pastOnly = e.target.checked;
+      if (state.pastOnly) {
+        state.upcomingOnly = false;
+        els.upcomingCheckbox.checked = false;
+        els.upcomingWrap.classList.remove("is-active");
+      }
+      els.pastWrap.classList.toggle("is-active", state.pastOnly);
       renderContent();
     });
 

@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import {
+  compareAnnouncements,
   compareItemsByDateAsc,
   compareNotesByDateDesc,
   compareWeeklyClasses
@@ -33,7 +34,8 @@ function emptySiteData(): SiteData {
     updatedAt: new Date().toISOString(),
     notes: [],
     classes: [],
-    makeups: []
+    makeups: [],
+    announcements: []
   };
 }
 
@@ -92,7 +94,8 @@ export async function getSiteData(
     updatedAt: parsed.updatedAt || new Date().toISOString(),
     notes: Array.isArray(parsed.notes) ? parsed.notes : [],
     classes: Array.isArray(parsed.classes) ? parsed.classes : [],
-    makeups: Array.isArray(parsed.makeups) ? parsed.makeups : []
+    makeups: Array.isArray(parsed.makeups) ? parsed.makeups : [],
+    announcements: Array.isArray(parsed.announcements) ? parsed.announcements : []
   };
 
   return { data, sha: json.sha };
@@ -169,12 +172,14 @@ export async function commitSiteChanges(
     const headCommit = (await commitRes.json()) as GitCommitResponse;
 
     const { data } = await getSiteData(env);
+    data.announcements = Array.isArray(data.announcements) ? data.announcements : [];
     mutator(data);
 
     data.updatedAt = new Date().toISOString();
     data.notes.sort(compareNotesByDateDesc);
     data.classes.sort(compareWeeklyClasses);
     data.makeups.sort(compareItemsByDateAsc);
+    data.announcements.sort(compareAnnouncements);
 
     const siteDataJson = JSON.stringify(data, null, 2) + "\n";
     const siteDataBlobSha = await createGitBlobFromBase64Chunks(env, [

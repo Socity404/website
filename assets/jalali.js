@@ -328,6 +328,38 @@
     return String(a?.course || "").localeCompare(String(b?.course || ""), "fa");
   }
 
+  function compareMakeupsByStatusAsc(a, b, referenceJdn) {
+    const todayJdn = Number.isFinite(referenceJdn)
+      ? referenceJdn
+      : getTodayTehranJalali().jdn;
+    const pa = parseJalaliDate(a?.date);
+    const pb = parseJalaliDate(b?.date);
+    const isPastA = Boolean(pa && pa.jdn < todayJdn);
+    const isPastB = Boolean(pb && pb.jdn < todayJdn);
+
+    if (isPastA !== isPastB) {
+      return isPastA ? 1 : -1;
+    }
+
+    return compareItemsByDateAsc(a, b);
+  }
+
+  function compareAnnouncements(a, b) {
+    const pinnedA = a?.pinned ? 1 : 0;
+    const pinnedB = b?.pinned ? 1 : 0;
+    if (pinnedA !== pinnedB) return pinnedB - pinnedA;
+
+    const pa = Date.parse(a?.pinnedAt || "") || 0;
+    const pb = Date.parse(b?.pinnedAt || "") || 0;
+    if (pinnedA && pa !== pb) return pb - pa;
+
+    const ca = Date.parse(a?.createdAt || "") || 0;
+    const cb = Date.parse(b?.createdAt || "") || 0;
+    if (ca !== cb) return cb - ca;
+
+    return String(a?.text || a?.title || "").localeCompare(String(b?.text || b?.title || ""), "fa");
+  }
+
   function compareNotesByDateDesc(a, b) {
     const ca = Date.parse(a?.createdAt || "") || 0;
     const cb = Date.parse(b?.createdAt || "") || 0;
@@ -355,6 +387,8 @@
     formatIsoToTehranJalali,
     compareWeeklyClasses,
     compareItemsByDateAsc,
+    compareMakeupsByStatusAsc,
+    compareAnnouncements,
     compareNotesByDateDesc
   };
 })(window);

@@ -81,3 +81,39 @@ test("sorts dateless notes newest first by createdAt", () => {
     ["new", "mid", "old"]
   );
 });
+
+test("moves passed makeup classes (date < today) to the end while keeping upcoming/today first", () => {
+  const todayJdn = J.parseJalaliDate("1405/09/25").jdn;
+  const items = [
+    { course: "Old2", date: "1405/09/20", startTime: "10:00" },
+    { course: "Future", date: "1405/09/28", startTime: "08:00" },
+    { course: "Old1", date: "1405/09/15", startTime: "12:00" },
+    { course: "Today", date: "1405/09/25", startTime: "14:00" }
+  ];
+
+  const sorted = [...items].sort((a, b) => J.compareMakeupsByStatusAsc(a, b, todayJdn));
+  assert.deepEqual(
+    sorted.map((x) => `${x.course}:${x.date}`),
+    [
+      "Today:1405/09/25",
+      "Future:1405/09/28",
+      "Old1:1405/09/15",
+      "Old2:1405/09/20"
+    ]
+  );
+});
+
+test("sorts announcements with pinned items first and newest createdAt first", () => {
+  const announcements = [
+    { id: "1", text: "normal new", pinned: false, createdAt: "2026-12-16T10:00:00Z" },
+    { id: "2", text: "pinned old", pinned: true, createdAt: "2026-12-10T10:00:00Z" },
+    { id: "3", text: "normal old", pinned: false, createdAt: "2026-12-01T10:00:00Z" },
+    { id: "4", text: "pinned new", pinned: true, createdAt: "2026-12-15T10:00:00Z" }
+  ];
+
+  const sorted = [...announcements].sort(J.compareAnnouncements);
+  assert.deepEqual(
+    sorted.map((a) => a.id),
+    ["4", "2", "1", "3"]
+  );
+});

@@ -25,6 +25,7 @@ import {
   sendMessage
 } from "./telegram";
 import type {
+  AnnouncementItem,
   BatchEntry,
   BatchSession,
   ClassItem,
@@ -49,7 +50,8 @@ const DELETE_PAGE_SIZE = 6;
 const TAB_LABELS: Record<TabKey, string> = {
   notes: "جزوه‌ها",
   classes: "ساعت کلاس‌ها",
-  makeups: "کلاس‌های جبرانی"
+  makeups: "کلاس‌های جبرانی",
+  announcements: "اعلانات"
 };
 
 function stateKey(userId: number): string {
@@ -60,8 +62,14 @@ function batchKey(userId: number): string {
   return `batch:${userId}`;
 }
 
-function makeShortId(prefix: "n" | "c" | "m"): string {
+function makeShortId(prefix: "n" | "c" | "m" | "a"): string {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+}
+
+function previewAnnouncementText(text: string, maxLen = 40): string {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  if (!oneLine) return "اعلان بدون متن";
+  return oneLine.length > maxLen ? `${oneLine.slice(0, maxLen - 1)}…` : oneLine;
 }
 
 function isAdminUser(env: Env, userId?: number): boolean {
@@ -82,7 +90,11 @@ function mainMenuMarkup(): InlineKeyboardMarkup {
       ],
       [
         { text: "➕ افزودن جبرانی", callback_data: "add:makeup" },
-        { text: "📦 افزودن دسته‌ای", callback_data: "batch:open" }
+        { text: "📢 افزودن اعلان", callback_data: "add:announcement" }
+      ],
+      [
+        { text: "📦 افزودن دسته‌ای", callback_data: "batch:open" },
+        { text: "📌 پین / لغو پین اعلان", callback_data: "pin_list:0" }
       ],
       [
         { text: "🗑 حذف مورد", callback_data: "del_menu" },
@@ -101,8 +113,9 @@ function batchPanelMarkup(count: number): InlineKeyboardMarkup {
     ],
     [
       { text: "🔄 + جبرانی", callback_data: "batch_add:makeup" },
-      { text: "📋 مشاهده صف", callback_data: "batch_view" }
-    ]
+      { text: "📢 + اعلان", callback_data: "batch_add:announcement" }
+    ],
+    [{ text: "📋 مشاهده صف", callback_data: "batch_view" }]
   ];
 
   if (count > 0) {
@@ -182,7 +195,9 @@ function collectSuggestions(
   field: "course" | "instructor",
   batch?: BatchSession | null
 ): string[] {
-  const batchItems = (batch?.entries || []).map((e) => e.item);
+  const batchItems = (batch?.entries || [])
+    .filter((e) => e.kind !== "announcement")
+    .map((e) => e.item);
   const all = [...batchItems, ...data.notes, ...data.classes, ...data.makeups];
   const seen = new Set<string>();
   for (const item of all) {
@@ -197,19 +212,27 @@ function formatHelpText(): string {
   return [
     "📖 راهنمای ربات مدیریت سایت دانشگاه",
     "",
-    "1️⃣ افزودن دسته‌ای (چند مورد با یک رفرش سایت):",
-    "روی دکمه «📦 افزودن دسته‌ای» بزنید تا چند جزوه/کلاس/جبرانی را پشت‌سرهم به صف اضافه کنید و در پایان با یک دکمه همه را در ۱ کامیت منتشر کنید.",
+    "1️⃣ اعلانات و پین کردن:",
+    "با «📢 افزودن اعلان» یا دستور /announce <متن> می‌توانید اطلاعیه متنی بگذارید.",
+    "با «📌 پین / لغو پین اعلان» یا دستور /pin <شناسه> هر اعلان ثبت‌شده را می‌توانید پین یا از حالت پین خارج کنید.",
     "",
-    "2️⃣ ارسال چندخطی سریع (همه در ۱ کامیت):",
+    "2️⃣ افزودن دسته‌ای (چند مورد با یک رفرش سایت):",
+    "روی دکمه «📦 افزودن دسته‌ای» بزنید تا چند جزوه/کلاس/جبرانی/اعلان را پشت‌سرهم به صف اضافه کنید و در پایان با یک دکمه همه را در ۱ کامیت منتشر کنید.",
+    "",
+    "3️⃣ ارسال چندخطی سریع (همه در ۱ کامیت):",
     "می‌توانید چند خط را همزمان در یک پیام بفرستید:",
     "کلاس | نام درس | عنوان | شنبه | 10:00-12:00 | مکان | استاد",
     "جبرانی | نام درس | عنوان | 1405/09/26 | 14:00-16:00 | مکان | استاد",
     "جزوه | نام درس | عنوان | https://example.com/file.pdf | توضیحات",
+    "اعلان | متن اعلان",
+    "اعلان پین | متن اعلان مهم",
     "",
-    "3️⃣ لینک جزوه‌ها (دور زدن محدودیت ۱۹ مگابایت تلگرام):",
+    "4️⃣ لینک جزوه‌ها (دور زدن محدودیت ۱۹ مگابایت تلگرام):",
     "اگر در بخش جزوه لینک مستقیم فایل (تا ۴۵ مگابایت) بفرستید، ربات فایل را دانلود کرده و مستقیماً در مخزن گیت‌هاب آپلود می‌کند.",
     "",
-    "4️⃣ دستورات دیگر:",
+    "5️⃣ دستورات دیگر:",
+    "/announce <متن> — ثبت سریع اعلان",
+    "/pin <شناسه> — پین یا لغو پین اعلان",
     "/batch — باز کردن پنل افزودن دسته‌ای",
     "/commit — انتشار موارد داخل صف دسته‌ای",
     "/list — مشاهده لیست موارد",
@@ -227,7 +250,8 @@ function formatBatchSummary(batch: BatchSession): string {
       "با دکمه‌های زیر مورد جدید اضافه کنید یا یک پیام چندخطی بفرستید:",
       "کلاس | درس | عنوان | شنبه | 10:00-12:00 | مکان | استاد",
       "جبرانی | درس | عنوان | 1405/09/26 | 14:00-16:00 | مکان",
-      "جزوه | درس | عنوان | https://... | توضیحات"
+      "جزوه | درس | عنوان | https://... | توضیحات",
+      "اعلان | متن اطلاعیه"
     ].join("\n");
   }
 
@@ -248,13 +272,16 @@ function formatBatchSummary(batch: BatchSession): string {
       lines.push(
         `${num}. 🗓 کلاس [${entry.item.course}] ${entry.item.title} — هر ${entry.item.weekday} (${toPersianDigits(time)})`
       );
-    } else {
+    } else if (entry.kind === "makeup") {
       const time = entry.item.endTime
         ? `${entry.item.startTime}-${entry.item.endTime}`
         : entry.item.startTime;
       lines.push(
         `${num}. 🔄 جبرانی [${entry.item.course}] ${entry.item.title} — ${entry.item.weekday} ${toPersianDigits(entry.item.date)} (${toPersianDigits(time)})`
       );
+    } else {
+      const pinPrefix = entry.item.pinned ? "📌 " : "";
+      lines.push(`${num}. 📢 اعلان ${pinPrefix}${previewAnnouncementText(entry.item.text, 45)}`);
     }
   });
 
@@ -308,6 +335,20 @@ function formatSummaryList(data: SiteData): string {
     }
     if (data.makeups.length > 10) {
       lines.push(`  ... و ${toPersianDigits(data.makeups.length - 10)} مورد دیگر`);
+    }
+  }
+
+  lines.push("");
+  lines.push(`📢 اعلانات (${toPersianDigits(data.announcements.length)}):`);
+  if (data.announcements.length === 0) {
+    lines.push("  — اعلانی ثبت نشده");
+  } else {
+    for (const a of data.announcements.slice(0, 10)) {
+      const pinPrefix = a.pinned ? "📌 " : "";
+      lines.push(`  • ${pinPrefix}${previewAnnouncementText(a.text, 48)} (${a.id})`);
+    }
+    if (data.announcements.length > 10) {
+      lines.push(`  ... و ${toPersianDigits(data.announcements.length - 10)} مورد دیگر`);
     }
   }
 
@@ -492,6 +533,37 @@ async function promptForStep(
       );
       return;
     }
+
+    case "announcement_text": {
+      await saveState(env, userId, state);
+      const prefix = state.batchMode ? "📦 [صف دسته‌ای] " : "";
+      await sendMessage(
+        token,
+        chatId,
+        `${prefix}📢 افزودن اعلان جدید\n\nمرحله ۱: متن اعلان یا اطلاعیه را ارسال کنید (می‌تواند چندخطی باشد):`,
+        cancelMarkup(false)
+      );
+      return;
+    }
+
+    case "announcement_pin": {
+      await saveState(env, userId, state);
+      await sendMessage(
+        token,
+        chatId,
+        "مرحله ۲ (آخر): آیا این اعلان در بالای بخش اعلانات پین (سنجاق) شود؟",
+        {
+          inline_keyboard: [
+            [
+              { text: "📌 بله، پین شود", callback_data: "pin_choice:1" },
+              { text: "📄 خیر، عادی ثبت شود", callback_data: "pin_choice:0" }
+            ],
+            [{ text: "❌ انصراف", callback_data: "cancel" }]
+          ]
+        }
+      );
+      return;
+    }
   }
 }
 
@@ -591,7 +663,8 @@ async function commitEntriesBatch(
       for (const entry of entries) {
         if (entry.kind === "note") data.notes.push(entry.item);
         else if (entry.kind === "class") data.classes.push(entry.item);
-        else data.makeups.push(entry.item);
+        else if (entry.kind === "makeup") data.makeups.push(entry.item);
+        else data.announcements.push(entry.item);
       }
     },
     blobs,
@@ -632,7 +705,9 @@ async function enqueueOrCommitEntries(
 
   const label =
     entries.length === 1
-      ? `bot: add ${entries[0].kind} ${entries[0].item.course}`
+      ? entries[0].kind === "announcement"
+        ? `bot: add announcement ${entries[0].item.id}`
+        : `bot: add ${entries[0].kind} ${entries[0].item.course}`
       : `bot: batch add ${entries.length} items`;
 
   await commitEntriesBatch(env, entries, label);
@@ -646,8 +721,12 @@ async function enqueueOrCommitEntries(
       const t = e.item.endTime ? `${e.item.startTime}-${e.item.endTime}` : e.item.startTime;
       return `${prefix}🗓 [${e.item.course}] ${e.item.title} — هر ${e.item.weekday} (${toPersianDigits(t)}) (${e.item.id})`;
     }
-    const t = e.item.endTime ? `${e.item.startTime}-${e.item.endTime}` : e.item.startTime;
-    return `${prefix}🔄 [${e.item.course}] ${e.item.title} — ${e.item.weekday} ${toPersianDigits(e.item.date)} (${toPersianDigits(t)}) (${e.item.id})`;
+    if (e.kind === "makeup") {
+      const t = e.item.endTime ? `${e.item.startTime}-${e.item.endTime}` : e.item.startTime;
+      return `${prefix}🔄 [${e.item.course}] ${e.item.title} — ${e.item.weekday} ${toPersianDigits(e.item.date)} (${toPersianDigits(t)}) (${e.item.id})`;
+    }
+    const pinPrefix = e.item.pinned ? "📌 " : "";
+    return `${prefix}📢 ${pinPrefix}${previewAnnouncementText(e.item.text, 50)} (${e.item.id})`;
   });
 
   const noticeText = extraNotices.length > 0 ? `\n${extraNotices.join("\n")}` : "";
@@ -719,6 +798,33 @@ async function finalizeScheduleItem(
     chatId,
     userId,
     [{ kind: "class", item: newClass }],
+    Boolean(state.batchMode)
+  );
+}
+
+async function finalizeAnnouncementItem(
+  env: Env,
+  chatId: number,
+  userId: number,
+  state: WizardState,
+  pinned: boolean
+): Promise<void> {
+  await clearState(env, userId);
+  const nowIso = new Date().toISOString();
+  const item: AnnouncementItem = {
+    id: makeShortId("a"),
+    text: (state.draft.text || "").trim(),
+    ...(state.draft.title ? { title: state.draft.title } : {}),
+    pinned,
+    ...(pinned ? { pinnedAt: nowIso } : {}),
+    createdAt: nowIso
+  };
+
+  await enqueueOrCommitEntries(
+    env,
+    chatId,
+    userId,
+    [{ kind: "announcement", item }],
     Boolean(state.batchMode)
   );
 }
@@ -985,6 +1091,29 @@ async function handleWizardText(
       }
       return;
     }
+    case "announcement_text": {
+      state.draft.text = text;
+      state.step = "announcement_pin";
+      await promptForStep(env, chatId, userId, state);
+      return;
+    }
+    case "announcement_pin": {
+      const normalized = text.replace(/\s+/g, "").toLowerCase();
+      if (["بله", "پین", "آره", "yes", "1"].includes(normalized)) {
+        await finalizeAnnouncementItem(env, chatId, userId, state, true);
+        return;
+      }
+      if (["خیر", "نه", "عادی", "no", "0"].includes(normalized)) {
+        await finalizeAnnouncementItem(env, chatId, userId, state, false);
+        return;
+      }
+      await sendMessage(
+        token,
+        chatId,
+        "لطفاً یکی از دکمه‌های «📌 بله، پین شود» یا «📄 خیر، عادی ثبت شود» را انتخاب کنید."
+      );
+      return;
+    }
   }
 }
 
@@ -1026,6 +1155,96 @@ async function handleSkipStep(
   }
 }
 
+async function toggleAnnouncementPin(
+  env: Env,
+  targetId: string
+): Promise<{ found: boolean; pinned?: boolean; preview?: string }> {
+  let found = false;
+  let nextPinned = false;
+  let preview = "";
+
+  await updateSiteData(
+    env,
+    (data) => {
+      const target = data.announcements.find((a) => a.id === targetId);
+      if (!target) return;
+      found = true;
+      nextPinned = !Boolean(target.pinned);
+      target.pinned = nextPinned;
+      if (nextPinned) {
+        target.pinnedAt = new Date().toISOString();
+      } else {
+        delete target.pinnedAt;
+      }
+      preview = previewAnnouncementText(target.text, 50);
+    },
+    `bot: toggle pin announcement ${targetId}`
+  );
+
+  return { found, pinned: nextPinned, preview };
+}
+
+async function renderPinListPage(
+  env: Env,
+  chatId: number,
+  messageId: number,
+  page: number,
+  noticeLine?: string
+): Promise<void> {
+  const { data } = await getSiteData(env);
+  const items = data.announcements;
+
+  if (items.length === 0) {
+    await editMessageText(
+      env.TELEGRAM_BOT_TOKEN,
+      chatId,
+      messageId,
+      "📢 هنوز هیچ اعلانی برای پین کردن ثبت نشده است.",
+      {
+        inline_keyboard: [
+          [{ text: "📢 افزودن اعلان", callback_data: "add:announcement" }],
+          [{ text: "🔙 بازگشت به منو", callback_data: "menu" }]
+        ]
+      }
+    );
+    return;
+  }
+
+  const totalPages = Math.ceil(items.length / DELETE_PAGE_SIZE);
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = items.slice(safePage * DELETE_PAGE_SIZE, (safePage + 1) * DELETE_PAGE_SIZE);
+
+  const rows: InlineKeyboardButton[][] = slice.map((item) => {
+    const icon = item.pinned ? "📌 پین‌شده:" : "📄 عادی:";
+    return [
+      {
+        text: `${icon} ${previewAnnouncementText(item.text, 44)}`.slice(0, 60),
+        callback_data: `pin_tog:${item.id}`
+      }
+    ];
+  });
+
+  const navRow: InlineKeyboardButton[] = [];
+  if (safePage > 0) {
+    navRow.push({ text: "◀️ قبلی", callback_data: `pin_list:${safePage - 1}` });
+  }
+  if (safePage < totalPages - 1) {
+    navRow.push({ text: "▶️ بعدی", callback_data: `pin_list:${safePage + 1}` });
+  }
+  if (navRow.length > 0) rows.push(navRow);
+
+  rows.push([{ text: "🔙 بازگشت به منو", callback_data: "menu" }]);
+
+  const prefix = noticeLine ? `${noticeLine}\n\n` : "";
+  await editMessageText(
+    env.TELEGRAM_BOT_TOKEN,
+    chatId,
+    messageId,
+    `${prefix}📌 مدیریت پین اعلانات (صفحه ${toPersianDigits(safePage + 1)} از ${toPersianDigits(totalPages)}):\nروی هر اعلان بزنید تا پین شود یا از حالت پین خارج شود:`,
+    { inline_keyboard: rows }
+  );
+}
+
 async function deleteItemById(
   env: Env,
   targetId: string,
@@ -1038,8 +1257,20 @@ async function deleteItemById(
   await updateSiteData(
     env,
     (data) => {
-      const tabs: TabKey[] = tabHint ? [tabHint] : ["notes", "classes", "makeups"];
+      const tabs: TabKey[] = tabHint ? [tabHint] : ["notes", "classes", "makeups", "announcements"];
       for (const tab of tabs) {
+        if (tab === "announcements") {
+          const idx = data.announcements.findIndex((item) => item.id === targetId);
+          if (idx !== -1) {
+            const item = data.announcements[idx];
+            removedTitle = previewAnnouncementText(item.text, 50);
+            removedTab = "announcements";
+            data.announcements.splice(idx, 1);
+            break;
+          }
+          continue;
+        }
+
         const list = data[tab];
         const idx = list.findIndex((item) => item.id === targetId);
         if (idx !== -1) {
@@ -1089,7 +1320,10 @@ async function renderDeleteCategoryMenu(
         { text: "📁 جزوه‌ها", callback_data: "del_list:notes:0" },
         { text: "🗓 ساعت کلاس‌ها", callback_data: "del_list:classes:0" }
       ],
-      [{ text: "🔄 کلاس‌های جبرانی", callback_data: "del_list:makeups:0" }],
+      [
+        { text: "🔄 کلاس‌های جبرانی", callback_data: "del_list:makeups:0" },
+        { text: "📢 اعلانات", callback_data: "del_list:announcements:0" }
+      ],
       [{ text: "🔙 بازگشت به منو", callback_data: "menu" }]
     ]
   };
@@ -1128,16 +1362,27 @@ async function renderDeleteListPage(
   const slice = items.slice(safePage * DELETE_PAGE_SIZE, (safePage + 1) * DELETE_PAGE_SIZE);
 
   const rows: InlineKeyboardButton[][] = slice.map((item) => {
+    if (tab === "announcements") {
+      const a = item as AnnouncementItem;
+      const pinPrefix = a.pinned ? "📌 " : "";
+      return [
+        {
+          text: `🗑 ${pinPrefix}${previewAnnouncementText(a.text, 44)}`.slice(0, 60),
+          callback_data: `del_ask:${tab}:${a.id}`
+        }
+      ];
+    }
+    const regular = item as NoteItem | ClassItem | MakeupItem;
     const suffix =
       tab === "notes"
         ? ""
         : tab === "classes"
-          ? ` (${item.weekday || ""})`
-          : ` (${toPersianDigits(item.date || "")})`;
+          ? ` (${regular.weekday || ""})`
+          : ` (${toPersianDigits(regular.date || "")})`;
     return [
       {
-        text: `🗑 ${item.course} — ${item.title}${suffix}`.slice(0, 60),
-        callback_data: `del_ask:${tab}:${item.id}`
+        text: `🗑 ${regular.course} — ${regular.title}${suffix}`.slice(0, 60),
+        callback_data: `del_ask:${tab}:${regular.id}`
       }
     ];
   });
@@ -1165,6 +1410,7 @@ async function renderDeleteListPage(
 type ParsedBulkLine =
   | { kind: "class"; item: ClassItem }
   | { kind: "makeup"; item: MakeupItem }
+  | { kind: "announcement"; item: AnnouncementItem }
   | { kind: "note"; draft: { course: string; title: string; url: string; description?: string } };
 
 function parseSingleBulkLine(rawLine: string): { ok: true; value: ParsedBulkLine } | { ok: false; error: string } {
@@ -1174,6 +1420,7 @@ function parseSingleBulkLine(rawLine: string): { ok: true; value: ParsedBulkLine
 
   let kind: FlowType | null = null;
   let fields: string[] = [];
+  let pinAnnouncement = false;
 
   if (head.startsWith("/add_class")) {
     kind = "class";
@@ -1196,10 +1443,46 @@ function parseSingleBulkLine(rawLine: string): { ok: true; value: ParsedBulkLine
   } else if (head === "جزوه" || head.toLowerCase() === "note") {
     kind = "note";
     fields = parts.slice(1);
+  } else if (
+    head === "اعلان" ||
+    head === "اطلاعیه" ||
+    head.toLowerCase() === "announcement"
+  ) {
+    kind = "announcement";
+    fields = parts.slice(1);
+  } else if (
+    head === "اعلان پین" ||
+    head === "پین اعلان" ||
+    head.toLowerCase() === "pinned"
+  ) {
+    kind = "announcement";
+    pinAnnouncement = true;
+    fields = parts.slice(1);
   } else {
     return {
       ok: false,
-      error: "نوع خط مشخص نیست (با «کلاس |»، «جبرانی |» یا «جزوه |» یا /add_... شروع کنید)."
+      error: "نوع خط مشخص نیست (با «کلاس |»، «جبرانی |»، «جزوه |» یا «اعلان |» شروع کنید)."
+    };
+  }
+
+  if (kind === "announcement") {
+    const announcementText = fields.join(" | ").trim();
+    if (!announcementText) {
+      return { ok: false, error: "متن اعلان خالی است (اعلان | متن اعلان)." };
+    }
+    const nowIso = new Date().toISOString();
+    return {
+      ok: true,
+      value: {
+        kind: "announcement",
+        item: {
+          id: makeShortId("a"),
+          text: announcementText,
+          pinned: pinAnnouncement,
+          ...(pinAnnouncement ? { pinnedAt: nowIso } : {}),
+          createdAt: nowIso
+        }
+      }
     };
   }
 
@@ -1314,7 +1597,9 @@ function looksLikeBulkCommandText(text: string): boolean {
     .filter(Boolean);
   if (lines.length === 0) return false;
   return lines.every((l) =>
-    /^(?:\/add_(?:class|makeup|note)\b|(?:کلاس|جبرانی|جزوه|class|makeup|note)\s*\|)/i.test(l)
+    /^(?:\/add_(?:class|makeup|note)\b|(?:کلاس|جبرانی|جزوه|اعلان|اعلان\s+پین|پین\s+اعلان|اطلاعیه|class|makeup|note|announcement|pinned)\s*\|)/i.test(
+      l
+    )
   );
 }
 
@@ -1365,8 +1650,10 @@ async function handleBulkLines(
       if (res.notice) notices.push(res.notice);
     } else if (p.kind === "class") {
       entries.push({ kind: "class", item: p.item });
-    } else {
+    } else if (p.kind === "makeup") {
       entries.push({ kind: "makeup", item: p.item });
+    } else {
+      entries.push({ kind: "announcement", item: p.item });
     }
   }
 
@@ -1410,6 +1697,62 @@ async function handleQuickCommand(
       token,
       chatId,
       "❌ فرمت دستور ناقص است. نمونه:\n/add_note نام درس | عنوان جزوه | https://example.com/file.pdf | توضیحات"
+    );
+    return true;
+  }
+
+  if (text === "/announce" || text === "/add_announcement") {
+    const state: WizardState = {
+      flow: "announcement",
+      step: "announcement_text",
+      batchMode: useBatchQueue,
+      draft: {},
+      updatedAt: Date.now()
+    };
+    await promptForStep(env, chatId, userId, state);
+    return true;
+  }
+
+  if (text.startsWith("/announce ") || text.startsWith("/announce\n") || text.startsWith("/add_announcement ")) {
+    const rawBody = text.replace(/^\/(?:announce|add_announcement)\s*/i, "").trim();
+    if (!rawBody) {
+      await sendMessage(token, chatId, "❌ متن اعلان را بعد از /announce بنویسید.");
+      return true;
+    }
+    const item: AnnouncementItem = {
+      id: makeShortId("a"),
+      text: rawBody,
+      pinned: false,
+      createdAt: new Date().toISOString()
+    };
+    await enqueueOrCommitEntries(
+      env,
+      chatId,
+      userId,
+      [{ kind: "announcement", item }],
+      useBatchQueue
+    );
+    return true;
+  }
+
+  if (text.startsWith("/pin ")) {
+    const targetId = text.slice(5).trim();
+    if (!targetId) {
+      await sendMessage(token, chatId, "❌ شناسه اعلان را وارد کنید: /pin <id>");
+      return true;
+    }
+    const res = await toggleAnnouncementPin(env, targetId);
+    if (!res.found) {
+      await sendMessage(token, chatId, "❌ اعلانی با این شناسه پیدا نشد.", mainMenuMarkup());
+      return true;
+    }
+    await sendMessage(
+      token,
+      chatId,
+      res.pinned
+        ? `📌 اعلان پین شد:\n${res.preview}\n\n⏳ تغییرات تا ۶۰ ثانیه روی سایت اعمال می‌شود.`
+        : `📄 پین اعلان برداشته شد:\n${res.preview}\n\n⏳ تغییرات تا ۶۰ ثانیه روی سایت اعمال می‌شود.`,
+      mainMenuMarkup()
     );
     return true;
   }
@@ -1612,12 +1955,33 @@ async function handleCallbackQuery(env: Env, update: TelegramUpdate): Promise<vo
     const flow = data.slice(10) as FlowType;
     const state: WizardState = {
       flow,
-      step: "course",
+      step: flow === "announcement" ? "announcement_text" : "course",
       batchMode: true,
       draft: {},
       updatedAt: Date.now()
     };
     await promptForStep(env, chatId, userId, state);
+    return;
+  }
+
+  if (data.startsWith("pin_list:")) {
+    await clearState(env, userId);
+    const page = Number(data.slice(9) || "0");
+    await renderPinListPage(env, chatId, messageId, page);
+    return;
+  }
+
+  if (data.startsWith("pin_tog:")) {
+    const id = data.slice(8);
+    const res = await toggleAnnouncementPin(env, id);
+    if (!res.found) {
+      await renderPinListPage(env, chatId, messageId, 0, "⚠️ اعلان موردنظر پیدا نشد.");
+      return;
+    }
+    const notice = res.pinned
+      ? `📌 اعلان پین شد: «${res.preview}»`
+      : `📄 پین اعلان برداشته شد: «${res.preview}»`;
+    await renderPinListPage(env, chatId, messageId, 0, notice);
     return;
   }
 
@@ -1673,7 +2037,7 @@ async function handleCallbackQuery(env: Env, update: TelegramUpdate): Promise<vo
     const flow = data.slice(4) as FlowType;
     const state: WizardState = {
       flow,
-      step: "course",
+      step: flow === "announcement" ? "announcement_text" : "course",
       batchMode: false,
       draft: {},
       updatedAt: Date.now()
@@ -1690,6 +2054,13 @@ async function handleCallbackQuery(env: Env, update: TelegramUpdate): Promise<vo
       "⚠️ نشست قبلی منقضی شده است. لطفاً دوباره از منو شروع کنید:",
       mainMenuMarkup()
     );
+    return;
+  }
+
+  if (data.startsWith("pin_choice:")) {
+    if (state.step !== "announcement_pin") return;
+    const shouldPin = data === "pin_choice:1";
+    await finalizeAnnouncementItem(env, chatId, userId, state, shouldPin);
     return;
   }
 
@@ -1820,6 +2191,28 @@ export async function processTelegramUpdate(
     if (text === "/list") {
       const { data } = await getSiteData(env);
       await sendMessage(token, chatId, formatSummaryList(data), mainMenuMarkup());
+      return;
+    }
+
+    if (text === "/pin") {
+      const { data } = await getSiteData(env);
+      if (data.announcements.length === 0) {
+        await sendMessage(token, chatId, "📢 هنوز هیچ اعلانی ثبت نشده است.", mainMenuMarkup());
+        return;
+      }
+      const rows: InlineKeyboardButton[][] = data.announcements.slice(0, 6).map((a) => [
+        {
+          text: `${a.pinned ? "📌 پین‌شده:" : "📄 عادی:"} ${previewAnnouncementText(a.text, 44)}`.slice(0, 60),
+          callback_data: `pin_tog:${a.id}`
+        }
+      ]);
+      rows.push([{ text: "🔙 بازگشت به منو", callback_data: "menu" }]);
+      await sendMessage(
+        token,
+        chatId,
+        "📌 روی هر اعلان بزنید تا پین شود یا از حالت پین خارج شود:",
+        { inline_keyboard: rows }
+      );
       return;
     }
 

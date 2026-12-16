@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="سامانه اطلاع‌رسانی دانشگاه: جزوه ها، ساعت کلاس ها و کلاس های جبرانی"
+      content="سامانه اطلاع‌رسانی دانشگاه: جزوه ها، ساعت کلاس ها، کلاس های جبرانی و اعلانات"
     />
     <title>سامانه اطلاع‌رسانی و جزوات دانشگاه</title>
     <link rel="stylesheet" href="./assets/styles.css" />
@@ -32,7 +32,7 @@
               سامانه اطلاع‌رسانی و جزوات دانشگاه
             </h1>
             <p id="site-subtitle" class="brand-subtitle">
-              دسترسی سریع به جزوه‌ها، ساعت کلاس‌ها و کلاس‌های جبرانی
+              دسترسی سریع به جزوه‌ها، ساعت کلاس‌ها، کلاس‌های جبرانی و اعلانات
             </p>
           </div>
         </div>
@@ -95,6 +95,19 @@
           <span>🔄 کلاس های جبرانی</span>
           <span id="count-makeups" class="tab-count">۰</span>
         </button>
+
+        <button
+          id="tab-announcements"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          data-tab="announcements"
+          aria-selected="false"
+          aria-controls="cards-container"
+        >
+          <span>📢 اعلانات</span>
+          <span id="count-announcements" class="tab-count">۰</span>
+        </button>
       </nav>
 
       <section class="toolbar" aria-label="جستجو و فیلتر">
@@ -105,15 +118,22 @@
               id="search-input"
               class="search-input"
               type="search"
-              placeholder="جستجو بر اساس نام درس، عنوان، استاد، مکان یا روز هفته..."
+              placeholder="جستجو بر اساس نام درس، عنوان، متن اعلان، استاد، مکان یا روز هفته..."
               aria-label="جستجو"
             />
           </div>
 
-          <label id="upcoming-filter-wrap" class="toggle-upcoming hidden">
-            <input id="upcoming-only" type="checkbox" />
-            <span>فقط کلاس‌های پیش‌رو</span>
-          </label>
+          <div id="makeup-filters-wrap" class="makeup-filters hidden">
+            <label id="upcoming-filter-wrap" class="toggle-upcoming">
+              <input id="upcoming-only" type="checkbox" />
+              <span>فقط کلاس‌های پیش‌رو</span>
+            </label>
+
+            <label id="past-filter-wrap" class="toggle-upcoming toggle-past">
+              <input id="past-only" type="checkbox" />
+              <span>فقط کلاس های برگذار شده</span>
+            </label>
+          </div>
         </div>
 
         <div id="course-filters" class="course-filters" aria-label="فیلتر بر اساس درس"></div>

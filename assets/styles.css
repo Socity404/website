@@ -27,8 +27,13 @@
   --today-text: #67e8f9;
   --upcoming-bg: rgba(168, 85, 247, 0.2);
   --upcoming-text: #d8b4fe;
-  --past-bg: rgba(148, 163, 184, 0.14);
-  --past-text: #94a3b8;
+  --past-bg: rgba(34, 197, 94, 0.16);
+  --past-text: #4ade80;
+  --past-border: rgba(34, 197, 94, 0.65);
+  --past-glow: rgba(34, 197, 94, 0.3);
+  --pin-border: rgba(250, 204, 21, 0.65);
+  --pin-bg: rgba(250, 204, 21, 0.16);
+  --pin-text: #fde047;
   --makeup-bg: rgba(232, 121, 249, 0.2);
   --makeup-text: #f0abfc;
   --danger-bg: rgba(244, 63, 94, 0.18);
@@ -58,8 +63,13 @@
   --today-text: #0e7490;
   --upcoming-bg: rgba(126, 34, 206, 0.12);
   --upcoming-text: #6b21a8;
-  --past-bg: rgba(100, 116, 139, 0.12);
-  --past-text: #475569;
+  --past-bg: rgba(22, 163, 74, 0.12);
+  --past-text: #15803d;
+  --past-border: rgba(22, 163, 74, 0.55);
+  --past-glow: rgba(22, 163, 74, 0.22);
+  --pin-border: rgba(202, 138, 4, 0.55);
+  --pin-bg: rgba(234, 179, 8, 0.14);
+  --pin-text: #a16207;
   --makeup-bg: rgba(192, 38, 211, 0.14);
   --makeup-text: #a21caf;
   --danger-bg: rgba(225, 29, 72, 0.12);
@@ -314,7 +324,7 @@ body::after {
 /* Tabs */
 .tabs-nav {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 10px;
   background: var(--surface);
   padding: 8px;
@@ -418,6 +428,13 @@ body::after {
   pointer-events: none;
 }
 
+.makeup-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .toggle-upcoming {
   display: inline-flex;
   align-items: center;
@@ -432,6 +449,24 @@ body::after {
   font-weight: 600;
   cursor: pointer;
   user-select: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.toggle-upcoming.is-active {
+  border-color: var(--border-strong);
+  background: var(--primary-soft);
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.25);
+}
+
+.toggle-past input {
+  accent-color: #22c55e;
+}
+
+.toggle-past.is-active {
+  border-color: var(--past-border);
+  background: var(--past-bg);
+  color: var(--past-text);
+  box-shadow: 0 0 14px var(--past-glow);
 }
 
 .toggle-upcoming input {
@@ -644,7 +679,33 @@ body::after {
 }
 
 .card-is-past {
-  opacity: 0.72;
+  border-color: var(--past-border);
+  box-shadow:
+    var(--shadow),
+    0 0 22px var(--past-glow);
+  background:
+    linear-gradient(135deg, rgba(34, 197, 94, 0.08), transparent 65%),
+    var(--surface);
+}
+
+.card-is-past:hover {
+  border-color: #22c55e;
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.45),
+    0 0 28px rgba(34, 197, 94, 0.4);
+}
+
+.past-check-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.18);
+  border: 1px solid rgba(34, 197, 94, 0.72);
+  color: var(--past-text);
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  box-shadow: 0 0 14px rgba(34, 197, 94, 0.45);
 }
 
 .card-header {
@@ -693,6 +754,56 @@ body::after {
 .badge-past {
   background: var(--past-bg);
   color: var(--past-text);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+}
+
+/* Announcements */
+.announcements-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.card-announcement {
+  gap: 10px;
+}
+
+.card-pinned {
+  border-color: var(--pin-border);
+  background:
+    linear-gradient(135deg, rgba(250, 204, 21, 0.08), rgba(168, 85, 247, 0.08) 65%),
+    var(--surface);
+  box-shadow:
+    var(--shadow),
+    0 0 22px rgba(250, 204, 21, 0.2);
+}
+
+.badge-pinned {
+  background: var(--pin-bg);
+  color: var(--pin-text);
+  border: 1px solid var(--pin-border);
+}
+
+.badge-announcement {
+  background: var(--primary-soft);
+  color: var(--neon-cyan);
+  border: 1px solid rgba(34, 211, 238, 0.3);
+}
+
+.announcement-date {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.announcement-text {
+  margin: 0;
+  font-size: 0.96rem;
+  line-height: 1.9;
+  color: var(--text);
+  white-space: pre-line;
+  word-break: break-word;
 }
 
 .badge-makeup {
@@ -891,6 +1002,7 @@ body::after {
 
 @media (max-width: 640px) {
   .tabs-nav {
+    grid-template-columns: repeat(2, 1fr);
     gap: 6px;
     padding: 6px;
   }

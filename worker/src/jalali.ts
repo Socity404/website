@@ -330,3 +330,22 @@ export function compareNotesByDateDesc(
 
   return String(a.title || "").localeCompare(String(b.title || ""), "fa");
 }
+
+export function compareAnnouncements(
+  a: { pinned?: boolean; pinnedAt?: string; createdAt?: string; text?: string; title?: string },
+  b: { pinned?: boolean; pinnedAt?: string; createdAt?: string; text?: string; title?: string }
+): number {
+  const pinnedA = a.pinned ? 1 : 0;
+  const pinnedB = b.pinned ? 1 : 0;
+  if (pinnedA !== pinnedB) return pinnedB - pinnedA;
+
+  const pa = Date.parse(a.pinnedAt || "") || 0;
+  const pb = Date.parse(b.pinnedAt || "") || 0;
+  if (pinnedA && pa !== pb) return pb - pa;
+
+  const ca = Date.parse(a.createdAt || "") || 0;
+  const cb = Date.parse(b.createdAt || "") || 0;
+  if (ca !== cb) return cb - ca;
+
+  return String(a.text || a.title || "").localeCompare(String(b.text || b.title || ""), "fa");
+}

@@ -1,4 +1,4 @@
-export type TabKey = "notes" | "classes" | "makeups";
+export type TabKey = "notes" | "classes" | "makeups" | "announcements";
 
 export interface NoteItem {
   id: string;
@@ -33,14 +33,24 @@ export interface MakeupItem extends ClassItem {
   date: string;
 }
 
+export interface AnnouncementItem {
+  id: string;
+  text: string;
+  title?: string;
+  pinned?: boolean;
+  pinnedAt?: string;
+  createdAt: string;
+}
+
 export interface SiteData {
   updatedAt: string;
   notes: NoteItem[];
   classes: ClassItem[];
   makeups: MakeupItem[];
+  announcements: AnnouncementItem[];
 }
 
-export type FlowType = "note" | "class" | "makeup";
+export type FlowType = "note" | "class" | "makeup" | "announcement";
 
 export type WizardStep =
   | "course"
@@ -51,7 +61,9 @@ export type WizardStep =
   | "location"
   | "instructor"
   | "description"
-  | "attachment";
+  | "attachment"
+  | "announcement_text"
+  | "announcement_pin";
 
 export interface WizardState {
   flow: FlowType;
@@ -67,6 +79,8 @@ export interface WizardState {
     location?: string;
     instructor?: string;
     description?: string;
+    text?: string;
+    pinned?: boolean;
   };
   suggestions?: string[];
   updatedAt: number;
@@ -80,7 +94,8 @@ export interface PendingFileBlob {
 export type BatchEntry =
   | { kind: "note"; item: NoteItem; blob?: PendingFileBlob }
   | { kind: "class"; item: ClassItem }
-  | { kind: "makeup"; item: MakeupItem };
+  | { kind: "makeup"; item: MakeupItem }
+  | { kind: "announcement"; item: AnnouncementItem };
 
 export interface BatchSession {
   active: boolean;
