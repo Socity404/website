@@ -715,7 +715,7 @@ body::after {
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .badges-row {
@@ -723,6 +723,8 @@ body::after {
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+  flex: 1;
+  min-width: 0;
 }
 
 .badge {
