@@ -27,10 +27,11 @@
   --today-text: #67e8f9;
   --upcoming-bg: rgba(168, 85, 247, 0.2);
   --upcoming-text: #d8b4fe;
-  --past-bg: rgba(34, 197, 94, 0.16);
-  --past-text: #4ade80;
-  --past-border: rgba(34, 197, 94, 0.65);
-  --past-glow: rgba(34, 197, 94, 0.3);
+  --past-bg: rgba(148, 163, 184, 0.16);
+  --past-text: #cbd5e1;
+  --past-border: rgba(148, 163, 184, 0.34);
+  --past-surface: rgba(30, 32, 38, 0.88);
+  --check-green: #22c55e;
   --pin-border: rgba(250, 204, 21, 0.65);
   --pin-bg: rgba(250, 204, 21, 0.16);
   --pin-text: #fde047;
@@ -63,10 +64,11 @@
   --today-text: #0e7490;
   --upcoming-bg: rgba(126, 34, 206, 0.12);
   --upcoming-text: #6b21a8;
-  --past-bg: rgba(22, 163, 74, 0.12);
-  --past-text: #15803d;
-  --past-border: rgba(22, 163, 74, 0.55);
-  --past-glow: rgba(22, 163, 74, 0.22);
+  --past-bg: rgba(100, 116, 139, 0.14);
+  --past-text: #475569;
+  --past-border: rgba(100, 116, 139, 0.35);
+  --past-surface: rgba(241, 245, 249, 0.94);
+  --check-green: #16a34a;
   --pin-border: rgba(202, 138, 4, 0.55);
   --pin-bg: rgba(234, 179, 8, 0.14);
   --pin-text: #a16207;
@@ -459,14 +461,14 @@ body::after {
 }
 
 .toggle-past input {
-  accent-color: #22c55e;
+  accent-color: #64748b;
 }
 
 .toggle-past.is-active {
   border-color: var(--past-border);
   background: var(--past-bg);
   color: var(--past-text);
-  box-shadow: 0 0 14px var(--past-glow);
+  box-shadow: none;
 }
 
 .toggle-upcoming input {
@@ -680,32 +682,32 @@ body::after {
 
 .card-is-past {
   border-color: var(--past-border);
-  box-shadow:
-    var(--shadow),
-    0 0 22px var(--past-glow);
-  background:
-    linear-gradient(135deg, rgba(34, 197, 94, 0.08), transparent 65%),
-    var(--surface);
+  background: var(--past-surface);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
+  opacity: 0.78;
+}
+
+.card-is-past > :not(.card-header),
+.card-is-past .badges-row {
+  filter: grayscale(1);
 }
 
 .card-is-past:hover {
-  border-color: #22c55e;
-  box-shadow:
-    0 12px 28px rgba(0, 0, 0, 0.45),
-    0 0 28px rgba(34, 197, 94, 0.4);
+  border-color: rgba(148, 163, 184, 0.55);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
 }
 
 .past-check-mark {
   width: 28px;
   height: 28px;
   border-radius: 999px;
-  background: rgba(34, 197, 94, 0.18);
-  border: 1px solid rgba(34, 197, 94, 0.72);
-  color: var(--past-text);
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.55);
+  color: var(--check-green);
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  box-shadow: 0 0 14px rgba(34, 197, 94, 0.45);
+  box-shadow: none;
 }
 
 .card-header {
@@ -754,7 +756,7 @@ body::after {
 .badge-past {
   background: var(--past-bg);
   color: var(--past-text);
-  border: 1px solid rgba(34, 197, 94, 0.4);
+  border: 1px solid var(--past-border);
 }
 
 /* Announcements */
