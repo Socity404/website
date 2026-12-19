@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-19T12:06:10.144Z",
+  "updatedAt": "2026-12-19T12:06:59.945Z",
   "notes": [
     {
       "id": "n_052681267f88",
@@ -258,6 +258,18 @@
       "startTime": "15:00",
       "endTime": "18:00",
       "createdAt": "2026-12-15T20:02:09.911Z"
+    },
+    {
+      "id": "m_35201d62f0d9",
+      "course": "فیزیک 1",
+      "title": "کلاس جبرانی",
+      "date": "1405/09/28",
+      "weekday": "شنبه",
+      "startTime": "19:30",
+      "endTime": "22:30",
+      "location": "https://vadana48.ec.iau.ir/4051/local/adobevc/join.php?courseid=1238",
+      "instructor": "انیسه مبارک آبادی",
+      "createdAt": "2026-12-19T12:06:59.081Z"
     }
   ],
   "announcements": []
